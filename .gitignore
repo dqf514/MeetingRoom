@@ -1,0 +1,22 @@
+# Local environment and generated config
+.env
+deploy/livekit.yaml
+deploy/egress.yaml
+backend/data/
+backend/.venv/
+backend/.pytest_cache/
+**/__pycache__/
+*.pyc
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+.tmp/
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
