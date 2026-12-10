@@ -3,8 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark" />
-    <title>视频会议</title>
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f6f8fc" />
+    <script>
+      try {
+        const theme = localStorage.getItem('mc_theme') === 'dark' ? 'dark' : 'light';
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+        document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#0a1020' : '#f6f8fc';
+      } catch {
+        document.documentElement.dataset.theme = 'light';
+      }
+    </script>
+    <meta name="description" content="MeetingRoom 企业视频会议：快速创建会议、邀请参会者并管理云端录制。" />
+    <title>MeetingRoom · 视频会议</title>
   </head>
   <body>
     <div id="root"></div>

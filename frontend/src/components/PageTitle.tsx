@@ -9,7 +9,7 @@ export function PageTitleProvider({ children }: { children: ReactNode }) {
   const set = useCallback((next: string) => setTitle(next), []);
 
   useEffect(() => {
-    document.title = title ? `${title} · 视频会议` : '视频会议';
+    document.title = title ? `${title} · MeetingRoom` : 'MeetingRoom · 视频会议';
   }, [title]);
 
   const value = useMemo(() => ({ title, setTitle: set }), [title, set]);

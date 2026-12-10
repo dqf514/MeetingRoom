@@ -110,7 +110,10 @@ rate_limiter = RateLimiter()
 
 
 def client_ip(request) -> str:
+    direct = request.client.host if request.client else "unknown"
+    if direct not in get_settings().trusted_proxy_list:
+        return direct
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    return direct

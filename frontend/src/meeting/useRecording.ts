@@ -96,5 +96,7 @@ export function useRecording(code: string, hostToken: string, enabled: boolean) 
     }
   }, [recording, hostToken]);
 
-  return { recording, busy, error, elapsed, start, stop, refresh };
+  const clearError = useCallback(() => setError(''), []);
+
+  return { recording, busy, error, elapsed, start, stop, refresh, clearError };
 }

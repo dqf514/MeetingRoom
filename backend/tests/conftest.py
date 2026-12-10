@@ -11,15 +11,16 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 _TMP_DB = Path(tempfile.mkdtemp(prefix="meetingroom-tests-")) / "test.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{_TMP_DB.as_posix()}"
-os.environ["ACCESS_CODE"] = "test-access-code"
 os.environ["APP_SECRET_KEY"] = base64.urlsafe_b64encode(os.urandom(32)).decode()
+os.environ["ADMIN_USERNAME"] = "admin"
+os.environ["ADMIN_PASSWORD"] = "test-admin-password"
 os.environ["LIVEKIT_API_KEY"] = "API_TEST_KEY"
 os.environ["LIVEKIT_API_SECRET"] = "test-secret-test-secret-test-secret"
 os.environ["WEB_BASE_URL"] = "http://localhost:5173"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import lk, storage  # noqa: E402
+from app import lk, security, storage  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -34,7 +35,16 @@ def client(monkeypatch):
     async def fake_list_participants(_room_name):
         return []
 
+    async def fake_notify_collaboration(_room_name):
+        return None
+
     async def fake_end_room(_room_name):
+        return None
+
+    async def fake_allow_microphone(_room_name, _identity, _screen_share_enabled):
+        return None
+
+    async def fake_set_role(_room_name, _identity, _role, _tenant_id, _meeting_code, _screen_share_enabled):
         return None
 
     async def fake_list_egress(**_kwargs):
@@ -52,7 +62,10 @@ def client(monkeypatch):
     monkeypatch.setattr(lk, "ensure_room", fake_ensure_room)
     monkeypatch.setattr(lk, "count_participants", fake_count_participants)
     monkeypatch.setattr(lk, "list_participants", fake_list_participants)
+    monkeypatch.setattr(lk, "notify_collaboration_changed", fake_notify_collaboration)
     monkeypatch.setattr(lk, "end_room", fake_end_room)
+    monkeypatch.setattr(lk, "allow_participant_microphone", fake_allow_microphone)
+    monkeypatch.setattr(lk, "set_participant_role", fake_set_role)
     monkeypatch.setattr(lk, "list_egress", fake_list_egress)
     monkeypatch.setattr(lk, "start_composite_recording", fake_start_composite)
     monkeypatch.setattr(lk, "stop_recording", fake_stop_recording)
@@ -60,14 +73,19 @@ def client(monkeypatch):
     monkeypatch.setattr(storage, "ensure_bucket", lambda: None)
     monkeypatch.setattr(storage, "bucket_exists", lambda: True)
     monkeypatch.setattr(storage, "presign_download", lambda key, ttl: f"https://storage.local/{key}?ttl={ttl}")
+    monkeypatch.setattr(storage, "upload_bytes", lambda key, content, mime_type: None)
+    security.rate_limiter._hits.clear()
+    security.nonce_store._seen.clear()
 
     with TestClient(app) as test_client:
         yield test_client
 
 
 @pytest.fixture()
-def staff_headers():
-    return {"X-Access-Code": "test-access-code"}
+def staff_headers(client):
+    response = client.post("/api/v1/auth/login", json={"username": "admin", "password": "test-admin-password"})
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['token']}"}
 
 
 def create_meeting(client, staff_headers, title="测试会议"):

@@ -12,17 +12,22 @@ import {
   listWebhooks,
 } from '../api/endpoints';
 import type { ApiKeyCreated, ApiKeyInfo, Health, Tenant, Usage, WebhookSubscription } from '../api/types';
-import { AccessCodeDialog, useAccessCode } from '../components/AccessCodeDialog';
+import { AuthDialog } from '../components/AuthDialog';
+import { useAuth } from '../components/AuthProvider';
 import { usePageTitle } from '../components/PageTitle';
+import { SystemMediaSettings } from '../components/SystemMediaSettings';
+import { UserManagement } from '../components/UserManagement';
 import {
   Badge,
   Button,
   CopyButton,
+  ConfirmDialog,
   EmptyHint,
   ErrorText,
   Field,
   Loading,
   Panel,
+  PasswordInput,
   inputClass,
   tableClass,
   tdClass,
@@ -44,8 +49,8 @@ const WEBHOOK_EVENTS = [
 const SIGNING_STRING = 'METHOD\\nPATH\\nQUERY\\nX-Timestamp\\nX-Nonce\\nhex(sha256(raw_body))';
 
 export default function GuidePage() {
-  usePageTitle('导引');
-  const accessCode = useAccessCode();
+  usePageTitle('系统管理');
+  const { token: accessCode, user } = useAuth();
   const [dialogOpen, setDialogOpen] = useState(false);
 
   /* ------------------------------------------------------------- health */
@@ -92,6 +97,9 @@ export default function GuidePage() {
   const [keyName, setKeyName] = useState('');
   const [keyBusy, setKeyBusy] = useState(false);
   const [newKey, setNewKey] = useState<ApiKeyCreated | null>(null);
+  const [pendingWebhook, setPendingWebhook] = useState<WebhookSubscription | null>(null);
+  const [pendingApiKey, setPendingApiKey] = useState<ApiKeyInfo | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const loadAdmin = useCallback(async () => {
     if (!accessCode) {
@@ -103,23 +111,29 @@ export default function GuidePage() {
     }
     setAdminLoading(true);
     setAdminError('');
+    if (from > to) {
+      setAdminError('开始日期不能晚于结束日期');
+      setAdminLoading(false);
+      return;
+    }
     try {
-      const [t, u, hooks, keys] = await Promise.all([
-        getTenant(accessCode),
-        getUsage(accessCode, { from, to }),
-        listWebhooks(accessCode),
-        listApiKeys(accessCode),
-      ]);
+      const [t, u] = await Promise.all([getTenant(accessCode), getUsage(accessCode, { from, to })]);
       setTenant(t);
       setUsage(u);
-      setWebhooks(hooks.items ?? []);
-      setApiKeys(keys.items ?? []);
+      if (user?.role === 'admin') {
+        const [hooks, keys] = await Promise.all([listWebhooks(accessCode), listApiKeys(accessCode)]);
+        setWebhooks(hooks.items ?? []);
+        setApiKeys(keys.items ?? []);
+      } else {
+        setWebhooks([]);
+        setApiKeys([]);
+      }
     } catch (err) {
       setAdminError(describeError(err));
     } finally {
       setAdminLoading(false);
     }
-  }, [accessCode, from, to]);
+  }, [accessCode, from, to, user?.role]);
 
   useEffect(() => {
     void loadAdmin();
@@ -156,7 +170,11 @@ export default function GuidePage() {
 
   async function submitApiKey(e: React.FormEvent) {
     e.preventDefault();
-    if (!accessCode || !keyName.trim()) return;
+    if (!accessCode) return;
+    if (!keyName.trim()) {
+      setAdminError('请填写 API 密钥名称，便于后续识别');
+      return;
+    }
     setKeyBusy(true);
     setAdminError('');
     try {
@@ -171,18 +189,53 @@ export default function GuidePage() {
     }
   }
 
+  async function confirmDeleteWebhook() {
+    if (!accessCode || !pendingWebhook) return;
+    setDeleteBusy(true);
+    setAdminError('');
+    try {
+      await deleteWebhook(accessCode, pendingWebhook.id);
+      setPendingWebhook(null);
+      await loadAdmin();
+    } catch (err) {
+      setAdminError(describeError(err));
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
+  async function confirmDeleteApiKey() {
+    if (!accessCode || !pendingApiKey) return;
+    setDeleteBusy(true);
+    setAdminError('');
+    try {
+      await deleteApiKey(accessCode, pendingApiKey.id);
+      setPendingApiKey(null);
+      await loadAdmin();
+    } catch (err) {
+      setAdminError(describeError(err));
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
+
   const healthTone = health?.status === 'ok' ? 'ok' : health?.status === 'degraded' ? 'warn' : 'danger';
   const healthLabel = health?.status === 'ok' ? '正常' : health?.status === 'degraded' ? '降级' : '异常';
 
   return (
-    <div className="flex flex-col gap-2 p-2">
+    <div className="page-shell">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-ink">系统管理</h1>
+        <p className="mt-1 text-sm text-ink-dim">监控服务状态、查看用量，并管理开放 API 与事件订阅。</p>
+      </div>
+      <ErrorText>{adminError}</ErrorText>
       {/* ---------------------------------------------------------- health */}
       <Panel
         title="系统状态"
         actions={
           <>
             {health ? <Badge tone={healthTone}>{healthLabel}</Badge> : null}
-            {health ? <span className="text-[11px] text-ink-faint">版本 {health.version}</span> : null}
+            {health ? <span className="text-xs text-ink-faint">版本 {health.version}</span> : null}
             <Button
               variant="ghost"
               size="xs"
@@ -252,7 +305,7 @@ export default function GuidePage() {
               </li>
             </ul>
             <p>签名串（各段以换行符连接，PATH 不含查询串，QUERY 为原始查询串、无查询串时为空，raw_body 为请求体原始字节）：</p>
-            <pre className="overflow-x-auto rounded border border-line bg-bg p-2 font-mono text-[11px] text-ink">
+            <pre className="overflow-x-auto rounded border border-line bg-bg p-2 font-mono text-xs text-ink">
               {SIGNING_STRING}
             </pre>
             <p>
@@ -260,7 +313,7 @@ export default function GuidePage() {
               ，其中 secret 为创建 API 密钥时一次性返回的 secret。服务端以相同算法重算并做常量时间比对。
             </p>
             <p>curl 示例（KEY / SECRET 为占位变量）：</p>
-            <pre className="overflow-x-auto rounded border border-line bg-bg p-2 font-mono text-[11px] leading-relaxed text-ink">
+            <pre className="overflow-x-auto rounded border border-line bg-bg p-2 font-mono text-xs leading-relaxed text-ink">
               {[
                 'TS=$(date +%s); NONCE=$(head -c 8 /dev/urandom | xxd -p)',
                 'BODY=\'{"title":"周例会","host_name":"张三"}\'',
@@ -276,7 +329,7 @@ export default function GuidePage() {
             <p>
               错误响应统一为 <code className="text-ink">{'{"error":{"code":"...","message":"..."}}'}</code>
               。完整接口定义见{' '}
-              <a href="/api/docs" target="_blank" rel="noreferrer" className="text-confirm hover:underline">
+              <a href="/api/docs" target="_blank" rel="noreferrer" className="text-link hover:underline">
                 /api/docs
               </a>
               。
@@ -295,33 +348,33 @@ export default function GuidePage() {
                 </Button>
               ) : (
                 <Button variant="warn" size="xs" onClick={() => setDialogOpen(true)}>
-                  设置访问码
+                  立即登录
                 </Button>
               )
             }
           >
             {!accessCode ? (
-              <EmptyHint>设置内部访问码后可查看租户、用量、Webhook 与 API 密钥。</EmptyHint>
+              <EmptyHint>登录后可查看租户与用量；Webhook、API 密钥和用户管理仅高级管理员可用。</EmptyHint>
             ) : !tenant ? (
               <Loading />
             ) : (
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs sm:grid-cols-4">
                 <div>
-                  <div className="text-[11px] text-ink-faint">名称</div>
+                  <div className="text-xs text-ink-faint">名称</div>
                   <div className="truncate text-ink">{tenant.name}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-ink-faint">标识</div>
+                  <div className="text-xs text-ink-faint">标识</div>
                   <div className="truncate font-mono text-ink">{tenant.slug}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-ink-faint">ID</div>
+                  <div className="text-xs text-ink-faint">ID</div>
                   <div className="truncate font-mono text-ink" title={tenant.id}>
                     {tenant.id}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-ink-faint">创建时间</div>
+                  <div className="text-xs text-ink-faint">创建时间</div>
                   <div className="truncate text-ink">{formatDateTime(tenant.created_at)}</div>
                 </div>
               </div>
@@ -330,7 +383,7 @@ export default function GuidePage() {
 
           <Panel title="用量统计">
             {!accessCode ? (
-              <EmptyHint>需要内部访问码</EmptyHint>
+              <EmptyHint>需要登录</EmptyHint>
             ) : (
               <div className="flex flex-col gap-2">
                 <div className="flex flex-wrap items-end gap-2">
@@ -348,19 +401,19 @@ export default function GuidePage() {
                   <>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                       <div className="rounded border border-line bg-panel-2 px-2 py-1">
-                        <div className="text-[11px] text-ink-faint">参会人分钟</div>
+                        <div className="text-xs text-ink-faint">参会人分钟</div>
                         <div className="text-sm font-medium text-ink">{formatNumber(usage.participant_minutes)}</div>
                       </div>
                       <div className="rounded border border-line bg-panel-2 px-2 py-1">
-                        <div className="text-[11px] text-ink-faint">录制秒数</div>
+                        <div className="text-xs text-ink-faint">录制秒数</div>
                         <div className="text-sm font-medium text-ink">{formatNumber(usage.recording_seconds)}</div>
                       </div>
                       <div className="rounded border border-line bg-panel-2 px-2 py-1">
-                        <div className="text-[11px] text-ink-faint">存储占用</div>
+                        <div className="text-xs text-ink-faint">存储占用</div>
                         <div className="text-sm font-medium text-ink">{formatBytes(usage.storage_bytes)}</div>
                       </div>
                       <div className="rounded border border-line bg-panel-2 px-2 py-1">
-                        <div className="text-[11px] text-ink-faint">会议数</div>
+                        <div className="text-xs text-ink-faint">会议数</div>
                         <div className="text-sm font-medium text-ink">{formatNumber(usage.meetings_count)}</div>
                       </div>
                     </div>
@@ -398,19 +451,21 @@ export default function GuidePage() {
         </div>
       </div>
 
+      {accessCode && user?.role === 'admin' ? <UserManagement token={accessCode} currentUser={user} /> : null}
+
       <div className="grid gap-2 lg:grid-cols-2">
         {/* -------------------------------------------------------- webhooks */}
         <Panel title="Webhook 订阅">
           <div className="flex flex-col gap-2">
             <div className="grid gap-1 sm:grid-cols-2">
               {WEBHOOK_EVENTS.map((evt) => (
-                <div key={evt.name} className="flex items-center gap-1.5 text-[11px]">
+                <div key={evt.name} className="flex items-center gap-1.5 text-xs">
                   <span className="font-mono text-ink">{evt.name}</span>
                   <span className="text-ink-faint">{evt.desc}</span>
                 </div>
               ))}
             </div>
-            <p className="text-[11px] leading-relaxed text-ink-faint">
+            <p className="text-xs leading-relaxed text-ink-faint">
               回调请求头：<code className="text-ink-dim">X-Webhook-Event</code>、
               <code className="text-ink-dim">X-Webhook-Timestamp</code>、
               <code className="text-ink-dim">X-Webhook-Delivery</code>，
@@ -420,22 +475,23 @@ export default function GuidePage() {
               。失败后按指数退避重试，最多 5 次。
             </p>
 
-            {accessCode ? (
+            {accessCode && user?.role === 'admin' ? (
               <>
                 <form className="flex flex-col gap-2 border-t border-line pt-2" onSubmit={submitWebhook}>
                   <div className="grid gap-2 sm:grid-cols-3">
                     <Field label="回调地址" className="sm:col-span-2">
                       <input
                         className={inputClass}
+                        type="url"
                         value={hookUrl}
                         placeholder="https://example.com/webhook"
                         onChange={(e) => setHookUrl(e.target.value)}
                       />
                     </Field>
                     <Field label="签名密钥" hint="可选">
-                      <input
-                        className={inputClass}
+                      <PasswordInput
                         value={hookSecret}
+                        autoComplete="off"
                         placeholder="留空则自动生成"
                         onChange={(e) => setHookSecret(e.target.value)}
                       />
@@ -448,12 +504,14 @@ export default function GuidePage() {
                         <button
                           key={evt.name}
                           type="button"
+                          aria-pressed={checked}
+                          aria-label={`${checked ? '取消订阅' : '订阅'} ${evt.name}`}
                           onClick={() =>
                             setHookEvents((prev) =>
                               prev.includes(evt.name) ? prev.filter((n) => n !== evt.name) : [...prev, evt.name],
                             )
                           }
-                          className={`cursor-pointer rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors ${
+                          className={`min-h-9 cursor-pointer rounded-lg border px-3 py-1.5 font-mono text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
                             checked
                               ? 'border-confirm bg-confirm/20 text-ink'
                               : 'border-line bg-panel-2 text-ink-dim hover:text-ink'
@@ -494,7 +552,7 @@ export default function GuidePage() {
                           <td className={`${tdClass} max-w-56 truncate`} title={hook.url}>
                             {hook.url}
                           </td>
-                          <td className={`${tdClass} max-w-56 truncate font-mono text-[11px]`} title={hook.events.join(', ')}>
+                          <td className={`${tdClass} max-w-56 truncate font-mono text-xs`} title={hook.events.join(', ')}>
                             {hook.events.join(', ')}
                           </td>
                           <td className={tdClass}>
@@ -505,14 +563,7 @@ export default function GuidePage() {
                               variant="danger"
                               size="xs"
                               icon={<Trash2 className="h-3 w-3" />}
-                              onClick={async () => {
-                                try {
-                                  await deleteWebhook(accessCode, hook.id);
-                                  void loadAdmin();
-                                } catch (err) {
-                                  setAdminError(describeError(err));
-                                }
-                              }}
+                              onClick={() => setPendingWebhook(hook)}
                             >
                               删除
                             </Button>
@@ -523,14 +574,14 @@ export default function GuidePage() {
                   </table>
                 )}
               </>
-            ) : null}
+            ) : <EmptyHint>Webhook 管理仅高级管理员可用</EmptyHint>}
           </div>
         </Panel>
 
         {/* -------------------------------------------------------- api keys */}
         <Panel title="API 密钥">
-          {!accessCode ? (
-            <EmptyHint>需要内部访问码</EmptyHint>
+          {!accessCode || user?.role !== 'admin' ? (
+            <EmptyHint>API 密钥管理仅高级管理员可用</EmptyHint>
           ) : (
             <div className="flex flex-col gap-2">
               <form className="flex items-end gap-2" onSubmit={submitApiKey}>
@@ -550,22 +601,22 @@ export default function GuidePage() {
               {newKey ? (
                 <div className="flex flex-col gap-1 rounded border border-warn/40 bg-warn/10 p-2">
                   <div className="flex items-center gap-2">
-                    <KeyRound className="h-3 w-3 text-warn" />
+                    <KeyRound className="h-3 w-3 text-warn-ink" />
                     <span className="text-xs text-ink">密钥已创建，secret 仅显示一次，请立即保存。</span>
                     <Button variant="ghost" size="xs" className="ml-auto" onClick={() => setNewKey(null)}>
                       关闭
                     </Button>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-14 text-[11px] text-ink-dim">key</span>
-                    <code className="min-w-0 flex-1 truncate rounded border border-line bg-bg px-2 py-0.5 font-mono text-[11px] text-ink">
+                    <span className="w-14 text-xs text-ink-dim">key</span>
+                    <code className="min-w-0 flex-1 truncate rounded border border-line bg-bg px-2 py-0.5 font-mono text-xs text-ink">
                       {newKey.key}
                     </code>
                     <CopyButton value={newKey.key} />
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-14 text-[11px] text-ink-dim">secret</span>
-                    <code className="min-w-0 flex-1 truncate rounded border border-line bg-bg px-2 py-0.5 font-mono text-[11px] text-ink">
+                    <span className="w-14 text-xs text-ink-dim">secret</span>
+                    <code className="min-w-0 flex-1 truncate rounded border border-line bg-bg px-2 py-0.5 font-mono text-xs text-ink">
                       {newKey.secret}
                     </code>
                     <CopyButton value={newKey.secret} />
@@ -590,7 +641,7 @@ export default function GuidePage() {
                     {apiKeys.map((key) => (
                       <tr key={key.id}>
                         <td className={tdClass}>{key.name}</td>
-                        <td className={`${tdClass} max-w-40 truncate font-mono text-[11px]`} title={key.key}>
+                        <td className={`${tdClass} max-w-40 truncate font-mono text-xs`} title={key.key}>
                           {key.key}
                         </td>
                         <td className={tdClass}>{formatDateTime(key.created_at)}</td>
@@ -600,14 +651,7 @@ export default function GuidePage() {
                             variant="danger"
                             size="xs"
                             icon={<Trash2 className="h-3 w-3" />}
-                            onClick={async () => {
-                              try {
-                                await deleteApiKey(accessCode, key.id);
-                                void loadAdmin();
-                              } catch (err) {
-                                setAdminError(describeError(err));
-                              }
-                            }}
+                            onClick={() => setPendingApiKey(key)}
                           >
                             删除
                           </Button>
@@ -628,22 +672,43 @@ export default function GuidePage() {
             href="/api/docs"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-confirm hover:underline"
+            className="inline-flex items-center gap-1 text-link hover:underline"
           >
             OpenAPI 文档 /api/docs
             <ExternalLink className="h-3 w-3" />
           </a>
-          <a href="/recorder/" target="_blank" rel="noreferrer" className="text-confirm hover:underline">
+          <a href="/recorder/" target="_blank" rel="noreferrer" className="text-link hover:underline">
             录制模板页 /recorder/
           </a>
-          <span className="text-[11px] text-ink-faint">
+          <span className="text-xs text-ink-faint">
             录制模板仅在 LiveKit Egress 容器内使用，需携带 url / token / layout 查询参数。
           </span>
         </div>
       </Panel>
 
-      <ErrorText>{adminError}</ErrorText>
-      <AccessCodeDialog open={dialogOpen} onClose={() => setDialogOpen(false)} />
+      <SystemMediaSettings />
+
+      <ConfirmDialog
+        open={Boolean(pendingWebhook)}
+        title="删除 Webhook 订阅？"
+        message={pendingWebhook ? `删除后将不再向 ${pendingWebhook.url} 推送事件。` : ''}
+        confirmText="删除订阅"
+        variant="danger"
+        busy={deleteBusy}
+        onConfirm={() => void confirmDeleteWebhook()}
+        onCancel={() => setPendingWebhook(null)}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingApiKey)}
+        title="吊销 API 密钥？"
+        message={pendingApiKey ? `密钥“${pendingApiKey.name}”将立即失效，使用它的集成可能无法继续调用接口。` : ''}
+        confirmText="吊销密钥"
+        variant="danger"
+        busy={deleteBusy}
+        onConfirm={() => void confirmDeleteApiKey()}
+        onCancel={() => setPendingApiKey(null)}
+      />
+      <AuthDialog open={dialogOpen} onClose={() => setDialogOpen(false)} />
     </div>
   );
 }

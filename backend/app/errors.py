@@ -1,7 +1,12 @@
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+
+logger = logging.getLogger("meetingroom")
 
 
 class AppError(Exception):
@@ -35,4 +40,5 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse(_payload("internal_error", f"服务器内部错误: {exc}"), status_code=500)
+        logger.exception("unhandled request error", exc_info=exc)
+        return JSONResponse(_payload("internal_error", "服务器内部错误，请稍后重试"), status_code=500)

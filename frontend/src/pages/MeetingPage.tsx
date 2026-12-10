@@ -1,10 +1,11 @@
-import { ArrowLeft, LogIn, RotateCcw } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, LogIn, Mic, MicOff, Users, Video, VideoOff } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { getMeeting, joinMeeting } from '../api/endpoints';
+import { getMeeting, joinMeeting, recoverHostSession } from '../api/endpoints';
 import type { JoinResponse, Meeting } from '../api/types';
+import { useAuth } from '../components/AuthProvider';
 import { usePageTitle } from '../components/PageTitle';
-import { Badge, Button, CopyField, ErrorText, Field, Loading, Panel, inputClass } from '../components/ui';
+import { Badge, Button, CopyField, ErrorText, Field, Loading, Panel, PasswordInput, inputClass } from '../components/ui';
 import { describeError } from '../lib/errors';
 import { isMeetingCode } from '../lib/format';
 import { meetingStatusMeta } from '../lib/status';
@@ -15,63 +16,64 @@ import {
   getLastDisplayName,
   resolveHostToken,
   setJoinSession,
+  setHostToken,
+  setKnownPassword,
   setLastDisplayName,
 } from '../lib/storage';
 import { RoomView } from '../meeting/RoomView';
 
 type RouteState = { password?: string; displayName?: string };
-
 type Phase = 'loading' | 'form' | 'room' | 'ended';
 
 export default function MeetingPage() {
   const { code = '' } = useParams();
+  const { token: accessCode } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const state = (location.state ?? {}) as RouteState;
-
   const [phase, setPhase] = useState<Phase>('loading');
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [join, setJoin] = useState<JoinResponse | null>(null);
   const [error, setError] = useState('');
   const [endReason, setEndReason] = useState('');
-
   const [password, setPassword] = useState(state.password ?? getKnownPassword(code));
   const [displayName, setDisplayName] = useState(state.displayName ?? getLastDisplayName());
   const [joining, setJoining] = useState(false);
+  const [initialAudio, setInitialAudio] = useState(false);
+  const [initialVideo, setInitialVideo] = useState(false);
   const autoJoinTried = useRef(false);
 
-  usePageTitle(meeting?.title ? `${meeting.title}` : `会议 ${code}`);
+  usePageTitle(meeting?.title ? meeting.title : `会议 ${code}`);
 
-  const doJoin = useCallback(
-    async (pwd: string, name: string) => {
-      setJoining(true);
-      setError('');
-      try {
-        const hostToken = resolveHostToken(code);
-        const result = await joinMeeting(code, {
-          password: pwd,
-          display_name: name,
-          client: 'web',
-          ...(hostToken ? { host_token: hostToken } : {}),
-        });
-        setJoinSession(code, result);
-        setLastDisplayName(name);
-        setJoin(result);
-        setMeeting(result.meeting);
-        setPhase('room');
-      } catch (err) {
-        setError(describeError(err));
-        setPhase('form');
-      } finally {
-        setJoining(false);
-      }
-    },
-    [code],
-  );
+  const doJoin = useCallback(async (pwd: string, name: string) => {
+    setJoining(true);
+    setError('');
+    try {
+      const hostToken = resolveHostToken(code);
+      const result = await joinMeeting(code, {
+        password: pwd,
+        display_name: name,
+        client: 'web',
+        ...(hostToken ? { host_token: hostToken } : {}),
+      }, accessCode);
+      if (result.host_token) setHostToken(code, result.host_token);
+      if (pwd) setKnownPassword(code, pwd);
+      setJoinSession(code, result);
+      setLastDisplayName(name);
+      setJoin(result);
+      setMeeting(result.meeting);
+      setPhase('room');
+    } catch (requestError) {
+      setError(describeError(requestError));
+      setPhase('form');
+    } finally {
+      setJoining(false);
+    }
+  }, [code, accessCode]);
 
-  /* bootstrap: reuse the session join token, otherwise show the join form */
   useEffect(() => {
     let cancelled = false;
+    autoJoinTried.current = false;
     async function bootstrap() {
       if (!isMeetingCode(code)) {
         setError('会议号格式不正确，应为 9 位数字');
@@ -79,117 +81,96 @@ export default function MeetingPage() {
         return;
       }
       const cached = getJoinSession(code);
-      if (cached) {
-        setJoin(cached);
-        setMeeting(cached.meeting);
-        setPhase('room');
+      const displayName = cached?.participant.display_name || getLastDisplayName();
+      if ((cached || resolveHostToken(code)) && displayName) {
+        if (cached) setMeeting(cached.meeting);
+        if (cached && !resolveHostToken(code)) {
+          try {
+            const recovered = await recoverHostSession(code, cached.participant.identity, cached.token);
+            setHostToken(code, recovered.host_token);
+          } catch {
+            // Regular participants and former hosts do not have host credentials to recover.
+          }
+        }
+        if (!cancelled) await doJoin(getKnownPassword(code), displayName);
         return;
       }
       try {
-        const m = await getMeeting(code);
+        const current = await getMeeting(code);
         if (cancelled) return;
-        setMeeting(m);
-        setPhase(m.status === 'ended' ? 'ended' : 'form');
-        if (m.status === 'ended') setEndReason('该会议已结束');
-      } catch (err) {
+        setMeeting(current);
+        setPhase(current.status === 'ended' ? 'ended' : 'form');
+        if (current.status === 'ended') setEndReason('该会议已结束，感谢你的参与。');
+      } catch (requestError) {
         if (cancelled) return;
-        setError(describeError(err));
+        setError(describeError(requestError));
         setPhase('form');
       }
     }
     void bootstrap();
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, [code]);
 
-  /* auto-join when the home page handed over password + name */
   useEffect(() => {
-    if (phase !== 'form' || autoJoinTried.current) return;
-    if (!state.password || !state.displayName) return;
+    const canAutoJoin = Boolean(state.password) || meeting?.password_required === false;
+    if (phase !== 'form' || autoJoinTried.current || !canAutoJoin || !state.displayName) return;
     autoJoinTried.current = true;
-    void doJoin(state.password, state.displayName);
-  }, [phase, state.password, state.displayName, doJoin]);
+    void doJoin(state.password ?? '', state.displayName);
+  }, [phase, state.password, state.displayName, meeting?.password_required, doJoin]);
 
   const handleLeave = useCallback(() => {
     clearJoinSession(code);
     navigate('/');
   }, [code, navigate]);
 
-  const handleEnded = useCallback(
-    (reason: string) => {
-      clearJoinSession(code);
-      setEndReason(reason);
-      setJoin(null);
-      setPhase('ended');
-    },
-    [code],
-  );
+  const handleEnded = useCallback((reason: string) => {
+    clearJoinSession(code);
+    setEndReason(reason);
+    setJoin(null);
+    setPhase('ended');
+  }, [code]);
 
   if (phase === 'loading' || joining) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <Loading label={joining ? '正在加入会议…' : '正在加载会议信息…'} />
-      </div>
-    );
+    return <div className="flex h-full items-center justify-center"><Loading label={joining ? '正在安全连接会议…' : '正在加载会议信息…'} /></div>;
   }
 
   if (phase === 'room' && join) {
-    return (
-      <RoomView
-        code={code}
-        join={join}
-        meeting={meeting}
-        onMeetingChange={setMeeting}
-        onLeave={handleLeave}
-        onEnded={handleEnded}
-      />
-    );
+    return <RoomView code={code} join={join} meeting={meeting} onMeetingChange={setMeeting} onLeave={handleLeave} onEnded={handleEnded} initialAudio={initialAudio} initialVideo={initialVideo} />;
   }
 
   if (phase === 'ended') {
     return (
-      <div className="flex h-full items-center justify-center p-2">
-        <Panel title="会议已结束" className="w-full max-w-md">
-          <div className="flex flex-col gap-2">
-            <p className="text-xs text-ink-dim">{endReason || '会议已结束，连接已断开。'}</p>
-            <div className="flex items-center gap-1">
-              <Link to="/">
-                <Button variant="confirm" icon={<ArrowLeft className="h-3 w-3" />}>
-                  返回首页
-                </Button>
-              </Link>
-              <Button
-                variant="subtle"
-                icon={<RotateCcw className="h-3 w-3" />}
-                onClick={() => {
-                  clearJoinSession(code);
-                  setError('');
-                  setEndReason('');
-                  setPhase('form');
-                }}
-              >
-                重新加入
-              </Button>
-            </div>
+      <div className="flex h-full items-center justify-center p-4">
+        <Panel className="w-full max-w-lg" bodyClassName="p-6 text-center sm:p-8">
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-go/15 text-success"><CheckCircle2 aria-hidden="true" className="h-7 w-7" /></span>
+          <h1 className="mt-5 text-xl font-semibold text-ink">会议已结束</h1>
+          <p className="mt-2 text-sm leading-6 text-ink-dim">{endReason || '会议已结束，连接已断开。'}</p>
+          <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">
+            <Button variant="confirm" icon={<ArrowLeft aria-hidden="true" className="h-4 w-4" />} onClick={() => navigate('/')}>返回首页</Button>
+            <Button variant="subtle" onClick={() => navigate('/console/history')}>查看会议录制</Button>
           </div>
         </Panel>
       </div>
     );
   }
 
-  /* ------------------------------------------------------------ join form */
   const status = meeting ? meetingStatusMeta(meeting.status) : null;
+  const hasHostToken = Boolean(resolveHostToken(code));
+  const passwordRequired = meeting?.password_required !== false && !hasHostToken;
 
   return (
-    <div className="flex h-full items-start justify-center p-2 sm:items-center">
-      <Panel title="加入会议" className="w-full max-w-md">
-        <form
-          className="flex flex-col gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
+    <div className="flex min-h-full items-start justify-center p-4 sm:items-center sm:p-6">
+      <div className="w-full max-w-lg">
+        <div className="mb-5 text-center">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-confirm/15 text-link"><VideoOff aria-hidden="true" className="h-6 w-6" /></span>
+          <h1 className="mt-4 text-2xl font-bold tracking-tight text-ink">{meeting?.title || '加入视频会议'}</h1>
+          <p className="mt-2 text-sm text-ink-dim">会议号 <span className="font-mono tracking-widest text-ink">{code}</span></p>
+        </div>
+        <Panel title="参会信息" description="你的姓名会显示给其他参会者">
+          <form className="flex flex-col gap-4" onSubmit={(event) => {
+            event.preventDefault();
             const name = displayName.trim();
-            if (!password.trim()) {
+            if (passwordRequired && !password.trim()) {
               setError('请输入会议密码');
               return;
             }
@@ -198,58 +179,54 @@ export default function MeetingPage() {
               return;
             }
             void doJoin(password, name);
-          }}
-        >
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="font-mono tracking-wider text-ink">{code}</span>
-            {meeting ? <span className="truncate text-ink">{meeting.title}</span> : null}
-            {status ? <Badge tone={status.tone}>{status.label}</Badge> : null}
-            {meeting?.locked ? <Badge tone="warn">已锁定</Badge> : null}
-          </div>
-          {meeting ? (
-            <div className="text-[11px] text-ink-faint">
-              主持人：{meeting.host_name} · 人数上限 {meeting.max_participants}
+          }}>
+            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-panel-2/50 p-3 text-sm">
+              {status ? <Badge tone={status.tone}>{status.label}</Badge> : null}
+              {meeting?.locked ? <Badge tone="warn">已锁定</Badge> : null}
+              {meeting?.password_required === false ? <Badge tone="muted">无需密码</Badge> : null}
+              {meeting ? <span className="inline-flex items-center gap-1.5 text-xs text-ink-dim"><Users aria-hidden="true" className="h-4 w-4" />最多 {meeting.max_participants} 人 · 主持人 {meeting.host_name}</span> : null}
             </div>
-          ) : null}
-
-          <Field label="会议密码">
-            <input
-              className={inputClass}
-              type="password"
-              value={password}
-              autoFocus
-              placeholder="请输入会议密码"
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </Field>
-          <Field label="你的姓名">
-            <input
-              className={inputClass}
-              value={displayName}
-              placeholder="显示在会议中的名称"
-              onChange={(e) => setDisplayName(e.target.value)}
-            />
-          </Field>
-
-          <div className="flex items-center gap-1">
-            <Button type="submit" variant="go" size="md" icon={<LogIn className="h-3.5 w-3.5" />}>
-              加入会议
-            </Button>
-            <Link to="/">
-              <Button variant="ghost" size="md">
-                返回首页
-              </Button>
-            </Link>
-          </div>
-          <ErrorText>{error}</ErrorText>
-
-          {meeting ? (
-            <div className="mt-1 border-t border-line pt-2">
-              <CopyField label="加入链接" value={meeting.join_url} mono={false} />
+            <Field label="会议密码" hint={hasHostToken ? '本机已有主持人令牌，可留空' : meeting?.password_required === false ? '该会议无需密码' : undefined}>
+              <PasswordInput autoComplete="current-password" value={password} data-autofocus placeholder="请输入会议密码" onChange={(event) => setPassword(event.target.value)} />
+            </Field>
+            <Field label="你的姓名">
+              <input className={inputClass} value={displayName} maxLength={100} autoComplete="name" placeholder="显示在会议中的名称" onChange={(event) => setDisplayName(event.target.value)} />
+            </Field>
+            {hasHostToken ? <fieldset>
+              <legend className="mb-2 text-sm font-medium text-ink-dim">入会设备</legend>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={initialAudio}
+                  className={`flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-focus ${initialAudio ? 'border-go/50 bg-go/15 text-success' : 'border-line bg-panel-2 text-ink-dim hover:text-ink'}`}
+                  onClick={() => setInitialAudio((enabled) => !enabled)}
+                >
+                  {initialAudio ? <Mic aria-hidden="true" className="h-4 w-4" /> : <MicOff aria-hidden="true" className="h-4 w-4" />}
+                  麦克风{initialAudio ? '开启' : '关闭'}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={initialVideo}
+                  className={`flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-focus ${initialVideo ? 'border-go/50 bg-go/15 text-success' : 'border-line bg-panel-2 text-ink-dim hover:text-ink'}`}
+                  onClick={() => setInitialVideo((enabled) => !enabled)}
+                >
+                  {initialVideo ? <Video aria-hidden="true" className="h-4 w-4" /> : <VideoOff aria-hidden="true" className="h-4 w-4" />}
+                  摄像头{initialVideo ? '开启' : '关闭'}
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-ink-faint">开启后，浏览器可能会在加入时请求设备权限</p>
+            </fieldset> : <p className="rounded-xl border border-line/70 bg-panel-2/50 p-3 text-xs leading-5 text-ink-dim">参会者默认静音并关闭摄像头，入会后可在控制栏自行开启。</p>}
+            <ErrorText>{error}</ErrorText>
+            <div className="flex flex-col gap-2 pt-1 sm:flex-row">
+              <Button type="submit" variant="go" size="md" className="flex-1" busy={joining} icon={<LogIn aria-hidden="true" className="h-4 w-4" />}>加入会议</Button>
+              <Button variant="ghost" size="md" onClick={() => navigate('/')}>返回首页</Button>
             </div>
-          ) : null}
-        </form>
-      </Panel>
+            <p className="text-center text-xs leading-5 text-ink-faint">加入后可在会议内开启麦克风、摄像头或屏幕共享</p>
+            {meeting ? <div className="border-t border-line pt-4"><CopyField label="邀请链接" value={meeting.join_url} mono={false} /></div> : null}
+          </form>
+        </Panel>
+        <p className="mt-4 text-center text-xs text-ink-faint"><Link to="/" className="text-link">返回 MeetingRoom 首页</Link></p>
+      </div>
     </div>
   );
 }

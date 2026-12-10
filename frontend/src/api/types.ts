@@ -1,3 +1,16 @@
+export type UserRole = 'operator' | 'admin';
+export type User = {
+  id: string;
+  username: string;
+  display_name: string;
+  role: UserRole;
+  active: boolean;
+  must_change_password: boolean;
+  created_at: string;
+  last_login_at: string | null;
+};
+export type LoginResponse = { token: string; user: User; expires_at: string };
+
 export type Meeting = {
   id: string;
   meeting_code: string; // 9-digit numeric string
@@ -5,6 +18,10 @@ export type Meeting = {
   host_name: string;
   status: 'scheduled' | 'active' | 'ended';
   locked: boolean;
+  password_required: boolean;
+  recording_active: boolean;
+  screen_share_enabled: boolean;
+  recording_enabled: boolean;
   max_participants: number;
   room_name: string;
   created_at: string;
@@ -21,6 +38,7 @@ export type JoinResponse = {
   ws_url: string; // LiveKit websocket URL, use verbatim
   meeting: Meeting;
   participant: { identity: string; display_name: string; role: 'host' | 'participant' };
+  host_token?: string | null;
 };
 
 export type ParticipantTrack = { sid: string; source: string; kind: string; muted: boolean };
@@ -46,6 +64,11 @@ export type Recording = {
   duration_sec: number | null;
   size_bytes: number | null;
   error: string | null;
+  deleted_at: string | null;
+  transcript: string | null;
+  summary: string | null;
+  ai_status: 'idle' | 'processing' | 'completed' | 'failed';
+  ai_error: string | null;
   download_url: string | null; // presigned, present on detail endpoint only
 };
 
@@ -94,3 +117,62 @@ export type Usage = {
 };
 
 export type Page<T> = { items: T[]; next_cursor: string | null };
+
+
+export type ChatMessage = {
+  id: string;
+  kind: 'text' | 'file';
+  author_identity: string;
+  author_name: string;
+  content: string;
+  file_name: string | null;
+  file_size: number | null;
+  mime_type: string | null;
+  download_url: string | null;
+  created_at: string;
+};
+
+export type PollState = {
+  id: string;
+  question: string;
+  options: string[];
+  anonymous: boolean;
+  votes: number[];
+  total: number;
+  user_vote: number | null;
+  host_name: string;
+  created_at: string;
+  ballots: { identity: string; name: string; option_index: number; created_at: string }[];
+};
+
+export type CheckInState = {
+  id: string;
+  deadline: string;
+  host_name: string;
+  responses: { identity: string; name: string; created_at: string }[];
+  responded: boolean;
+};
+
+export type CollaborationState = { active_poll: PollState | null; active_checkin: CheckInState | null };
+
+export type MeetingActivity = {
+  id: string;
+  kind: 'chat' | 'chat_file' | 'poll' | 'poll_vote' | 'checkin' | 'checkin_response';
+  actor_identity: string;
+  actor_name: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+
+export type SystemSettings = {
+  allowed_file_extensions: string[];
+  max_file_size_bytes: number;
+  ai_provider: string;
+  ai_base_url: string;
+  api_key_configured: boolean;
+  ai_model: string;
+  ai_transcription_model: string;
+  ai_enabled: boolean;
+  transcription_enabled: boolean;
+  summary_enabled: boolean;
+};
