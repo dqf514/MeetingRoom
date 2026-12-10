@@ -1,6 +1,5 @@
 import {
-  Lock,
-  LockOpen,
+  Link2,
   Mic,
   MicOff,
   MonitorUp,
@@ -29,13 +28,13 @@ import {
   useTracks,
 } from '@livekit/components-react';
 import { ConnectionQuality, Track, VideoQuality, type Participant as LiveKitParticipant } from 'livekit-client';
-import { endMeeting, getMeeting, patchMeeting } from '../api/endpoints';
+import { endMeeting, getMeeting } from '../api/endpoints';
 import type { JoinResponse, Meeting } from '../api/types';
-import { Badge, Button, ConfirmDialog, CopyButton, ErrorText, Field, Modal, inputClass } from '../components/ui';
+import { Badge, Button, ConfirmDialog, CopyButton, CopyField, ErrorText, Field, Modal, inputClass } from '../components/ui';
 import { useAuth } from '../components/AuthProvider';
 import { describeError } from '../lib/errors';
 import { formatDuration } from '../lib/format';
-import { clearHostToken, resolveHostToken } from '../lib/storage';
+import { clearHostToken, getKnownPassword, resolveHostToken } from '../lib/storage';
 import { getMediaAccessIssue, MEETING_CONNECT_OPTIONS, MEETING_ROOM_OPTIONS, SCREEN_SHARE_PUBLISH_OPTIONS } from './mediaPolicy';
 import { HostTransferButton, HostTransferListener, MicrophoneInvitationListener, MicrophoneInviteButton, transferHostToParticipant } from './mediaPermissions';
 import { ChatPanel } from './ChatPanel';
@@ -235,7 +234,6 @@ function ControlBar({
   code,
   join,
   meeting,
-  onMeetingChange,
   onLeave,
   onEnded,
   showPanel,
@@ -313,42 +311,6 @@ function ControlBar({
       setError(describeError(err));
     }
   }, [localParticipant, isScreenShareEnabled]);
-
-  const toggleLock = useCallback(async () => {
-    if (!meeting || !hostToken) {
-      setError('主持人凭据正在同步，请稍后重试');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const updated = await patchMeeting(code, hostToken, { locked: !meeting.locked });
-      onMeetingChange(updated);
-    } catch (err) {
-      setError(describeError(err));
-    } finally {
-      setBusy(false);
-    }
-  }, [code, hostToken, meeting, onMeetingChange]);
-
-  const toggleScreenPermission = useCallback(async () => {
-    if (!meeting || !hostToken) {
-      setError('主持人凭据正在同步，请稍后重试');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const enabled = !meeting.screen_share_enabled;
-      if (!enabled && isScreenShareEnabled) await localParticipant?.setScreenShareEnabled(false);
-      const updated = await patchMeeting(code, hostToken, { screen_share_enabled: enabled });
-      onMeetingChange(updated);
-    } catch (err) {
-      setError(describeError(err));
-    } finally {
-      setBusy(false);
-    }
-  }, [code, hostToken, meeting, onMeetingChange, isScreenShareEnabled, localParticipant]);
 
   const handleEnd = useCallback(async () => {
     if (!hostToken && !accessCode) {
@@ -430,7 +392,7 @@ function ControlBar({
       <div className="meeting-controls flex flex-nowrap items-center gap-2 overflow-x-auto px-3 py-2 md:flex-wrap md:overflow-visible">
         <Button
           variant="ghost"
-          className={`h-12 w-12 px-0 ${isMicrophoneEnabled ? 'text-ink' : 'text-danger-soft hover:bg-danger/10 hover:text-danger-soft'}`}
+          className={`h-12 w-12 px-0 ${isMicrophoneEnabled ? 'text-success' : '!text-danger-soft hover:bg-danger/10 hover:text-danger-soft'}`}
           icon={isMicrophoneEnabled ? <Mic className="h-8 w-8 shrink-0" /> : <MicOff className="h-8 w-8 shrink-0" />}
           onClick={toggleMic}
           disabled={Boolean(mediaAccessIssue)}
@@ -440,7 +402,7 @@ function ControlBar({
         />
         <Button
           variant="ghost"
-          className={`h-12 w-12 px-0 ${isCameraEnabled ? 'text-ink' : 'text-danger-soft hover:bg-danger/10 hover:text-danger-soft'}`}
+          className={`h-12 w-12 px-0 ${isCameraEnabled ? 'text-success' : '!text-danger-soft hover:bg-danger/10 hover:text-danger-soft'}`}
           icon={isCameraEnabled ? <Video className="h-8 w-8 shrink-0" /> : <VideoOff className="h-8 w-8 shrink-0" />}
           onClick={toggleCam}
           disabled={Boolean(mediaAccessIssue)}
@@ -450,7 +412,7 @@ function ControlBar({
         />
         <Button
           variant="ghost"
-          className={`h-12 w-12 px-0 ${isScreenShareEnabled ? 'text-link' : 'text-ink-dim'}`}
+          className="h-12 w-12 px-0 text-link"
           icon={<MonitorUp className="h-8 w-8 shrink-0" />}
           onClick={toggleScreen}
           disabled={Boolean(mediaAccessIssue) || !meeting?.screen_share_enabled}
@@ -465,7 +427,7 @@ function ControlBar({
             {live ? (
               <Button
                 variant="ghost"
-                className="h-12 w-12 px-0 text-danger-soft hover:bg-danger/10 hover:text-danger-soft"
+                className="h-12 w-12 px-0 !text-danger-soft hover:bg-danger/10 hover:text-danger-soft"
                 busy={recording.busy}
                 disabled={!hostToken}
                 aria-label={`停止录制，已录制 ${formatDuration(recording.elapsed)}`}
@@ -489,7 +451,7 @@ function ControlBar({
                 </select>
                 <Button
                   variant="ghost"
-                  className="h-12 w-12 px-0 text-danger-soft hover:bg-danger/10 hover:text-danger-soft"
+                  className="h-12 w-12 px-0 !text-danger-soft hover:bg-danger/10 hover:text-danger-soft"
                   busy={recording.busy}
                   disabled={!hostToken}
                   aria-label="开始录制"
@@ -499,21 +461,9 @@ function ControlBar({
                 />
               </>
             )}
-            <Button
-              variant="ghost"
-              className="h-12 w-12 px-0"
-              busy={busy}
-              disabled={!hostToken}
-              aria-label={meeting?.locked ? '解除锁定' : '锁定会议'}
-              title={hostToken ? meeting?.locked ? '解除会议锁定' : '锁定会议，禁止新成员加入' : '正在同步主持人凭据'}
-              icon={meeting?.locked ? <Lock className="h-8 w-8 shrink-0" /> : <LockOpen className="h-8 w-8 shrink-0" />}
-              onClick={() => void toggleLock()}
-              aria-pressed={Boolean(meeting?.locked)}
-            />
-            <Button variant="ghost" className="h-12 w-12 px-0" busy={busy} disabled={!hostToken} aria-label={meeting?.screen_share_enabled ? '禁止共享' : '允许共享'} title={hostToken ? meeting?.screen_share_enabled ? '禁止所有与会者共享屏幕' : '允许所有与会者共享屏幕' : '正在同步主持人凭据'} icon={<MonitorUp className="h-8 w-8 shrink-0" />} onClick={() => void toggleScreenPermission()} aria-pressed={Boolean(meeting?.screen_share_enabled)} />
           </>
         ) : null}
-        {canEndMeeting ? <Button variant="ghost" className="h-12 w-12 px-0 text-danger-soft hover:bg-danger/10 hover:text-danger-soft" busy={busy} disabled={!hostToken && !accessCode} aria-label="结束会议" title={hostToken || accessCode ? '结束本次会议' : '正在同步主持人凭据'} icon={<PhoneOff className="h-8 w-8 shrink-0" />} onClick={() => setConfirmEnd(true)} /> : null}
+        {canEndMeeting ? <Button variant="ghost" className="h-12 w-12 px-0 !text-danger-soft hover:bg-danger/10 hover:text-danger-soft" busy={busy} disabled={!hostToken && !accessCode} aria-label="结束会议" title={hostToken || accessCode ? '结束本次会议' : '正在同步主持人凭据'} icon={<PhoneOff className="h-8 w-8 shrink-0" />} onClick={() => setConfirmEnd(true)} /> : null}
 
         <div className="ml-0 flex items-center gap-2 md:ml-auto">
           {live ? <Badge tone="danger">录制中 {formatDuration(recording.elapsed)}</Badge> : null}
@@ -600,6 +550,7 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
   const [showPanel, setShowPanel] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [showCollaboration, setShowCollaboration] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [disconnected, setDisconnected] = useState('');
   const [attempt, setAttempt] = useState(0);
   const { chatUnread, collaborationUnread, collaborationState } = useUnreadActivity(
@@ -613,6 +564,16 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
     chatUnread ? `${chatUnread} 条未读聊天消息` : '',
     collaborationUnread ? `${collaborationUnread} 项未读投票或签到` : '',
   ].filter(Boolean).join('，');
+  const invitationPassword = getKnownPassword(code);
+  const invitationUrl = meeting?.join_url ?? `${window.location.origin}/m/${code}`;
+  const invitationPasswordText = meeting?.password_required ? invitationPassword || '请在会议设置中查看或重置' : '无需密码';
+  const invitationText = [
+    '您好，邀请您参加 MeetingRoom 视频会议。',
+    `会议主题：${meeting?.title || `会议 ${code}`}`,
+    `会议号：${code}`,
+    `会议密码：${invitationPasswordText}`,
+    `快速加入：${invitationUrl}`,
+  ].join('\n');
 
   const handleDisconnected = useCallback(async () => {
     let status = '';
@@ -687,7 +648,7 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
         <div className="hidden sm:block"><NetworkQualityBadge /></div>
         {meeting?.locked ? <Badge tone="warn">已锁定</Badge> : null}
         {meeting?.recording_active ? <Badge tone="danger"><Circle aria-hidden="true" className="h-2 w-2 fill-current" />正在录制</Badge> : null}
-        {meeting ? <div className="ml-auto hidden sm:block"><CopyButton value={meeting.join_url} label="复制邀请链接" size="sm" /></div> : null}
+        {meeting ? <div className="ml-auto hidden sm:block"><Button variant="subtle" size="sm" icon={<Link2 aria-hidden="true" className="h-4 w-4" />} onClick={() => setInviteOpen(true)}>会议邀请</Button></div> : null}
       </header>
       <RecordingNotice active={Boolean(meeting?.recording_active)} />
       <CollaborationPrompts code={code} join={join} poll={collaborationState.active_poll} checkin={collaborationState.active_checkin} suppressed={showCollaboration} />
@@ -703,6 +664,14 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
           </>
         ) : null}
       </div>
+      <Modal open={inviteOpen} title="邀请加入会议" onClose={() => setInviteOpen(false)} footer={<CopyButton value={invitationText} label="复制完整邀请" />}>
+        <div className="flex flex-col gap-4">
+          <p className="text-sm leading-6 text-ink-dim">将以下信息发送给参会者，他们无需登录即可加入会议。</p>
+          <div className="grid gap-3 sm:grid-cols-2"><CopyField label="会议号" value={code} /><CopyField label="快速链接" value={invitationUrl} mono={false} /></div>
+          {meeting?.password_required ? invitationPassword ? <CopyField label="会议密码" value={invitationPassword} /> : <p className="rounded-xl border border-warn/30 bg-warn/10 p-3 text-xs leading-5 text-warn-ink">当前浏览器未保存会议密码，请在控制台会议设置中重置后分享新密码。</p> : <p className="rounded-xl border border-go/30 bg-go/10 p-3 text-xs text-success">本次会议无需密码</p>}
+          <label className="flex flex-col gap-2"><span className="text-sm font-medium text-ink-dim">完整邀请话术</span><textarea readOnly className="min-h-40 w-full resize-none rounded-xl border border-line bg-bg p-3 text-sm leading-6 text-ink outline-none focus:border-focus" value={invitationText} onFocus={(event) => event.currentTarget.select()} aria-label="完整邀请话术" /></label>
+        </div>
+      </Modal>
       <ControlBar
         code={code}
         join={join}
