@@ -29,7 +29,7 @@ export default function HomePage() {
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-confirm text-white shadow-lg shadow-confirm/20"><Video aria-hidden="true" className="h-6 w-6" /></span>
           <span className="text-[28px] font-bold tracking-[-0.03em] text-ink">MeetingRoom</span>
         </div>
-        <div className="mt-7 rounded-2xl border border-confirm/15 bg-panel p-5 shadow-panel sm:p-7">
+        <div className="mt-7 min-h-[480px] rounded-2xl border border-confirm/15 bg-panel p-5 shadow-panel sm:p-7">
           <div className="mb-6 grid grid-cols-2 rounded-xl bg-panel-2 p-1" role="tablist" aria-label="访问方式">
             {(['login', 'join'] as const).map((tab) => (
               <button
