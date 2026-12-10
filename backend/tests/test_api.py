@@ -2,10 +2,15 @@ import base64
 import json
 import secrets
 import time
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 
+from app.ai_service import process_recording_ai
 from app.db import SessionLocal
-from app.models import Recording
-from app.security import sign
+from app.maintenance import purge_deleted_recordings
+from app.models import Meeting, ParticipantSession, Recording, SystemSetting, utcnow
+from app.routers.webhooks import _handle_livekit_event
+from app.security import client_ip, encrypt, sign
 
 
 def signed_headers(key: str, secret: str, method: str, path: str, query: str = "", body: bytes = b"", **overrides):
@@ -33,7 +38,7 @@ def test_health_reports_all_checks(client):
 def test_create_meeting_requires_credentials(client):
     response = client.post("/api/v1/meetings", json={"title": "x", "host_name": "y"})
     assert response.status_code == 401
-    assert response.json()["error"]["code"] == "unauthorized"
+    assert response.json()["error"]["code"] == "login_required"
 
 
 def test_create_meeting_is_idempotent(client, staff_headers):
@@ -44,6 +49,55 @@ def test_create_meeting_is_idempotent(client, staff_headers):
     assert first.json()["meeting_code"] == second.json()["meeting_code"]
     assert len(first.json()["meeting_code"]) == 9
     assert first.json()["room_name"].startswith("t_default_")
+
+
+def test_meeting_host_account_assignment_and_edit(client, staff_headers):
+    options = client.get("/api/v1/users/options", headers=staff_headers)
+    assert options.status_code == 200, options.text
+    admin = next(item for item in options.json()["items"] if item["username"] == "admin")
+    created_user = client.post(
+        "/api/v1/users",
+        headers=staff_headers,
+        json={"username": "meeting_host", "display_name": "指定主持人", "password": "host-password", "role": "operator"},
+    )
+    assert created_user.status_code == 201
+    host_user = created_user.json()
+    created = client.post(
+        "/api/v1/meetings",
+        headers=staff_headers,
+        json={"title": "账号主持会议", "host_user_id": host_user["id"], "password_required": True},
+    )
+    assert created.status_code == 201, created.text
+    meeting = created.json()
+    assert meeting["host_name"] == "指定主持人"
+    with SessionLocal() as db:
+        assert db.get(Meeting, meeting["id"]).owner_id == host_user["id"]
+
+    updated = client.patch(
+        f"/api/v1/meetings/{meeting['meeting_code']}",
+        headers=staff_headers,
+        json={"title": "修改后的会议", "host_user_id": admin["id"], "recording_enabled": False, "screen_share_enabled": False},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["title"] == "修改后的会议"
+    assert updated.json()["host_name"] == admin["display_name"]
+    assert updated.json()["recording_enabled"] is False
+    assert updated.json()["screen_share_enabled"] is False
+
+    reset = client.post(f"/api/v1/meetings/{meeting['meeting_code']}/password/reset", headers=staff_headers)
+    assert reset.status_code == 200, reset.text
+    new_password = reset.json()["password"]
+    assert len(new_password) == 6 and new_password.isdigit()
+    old_login = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "旧密码成员"},
+    )
+    assert old_login.status_code == 403
+    new_login = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": new_password, "display_name": "新密码成员"},
+    )
+    assert new_login.status_code == 200, new_login.text
 
 
 def test_join_flow(client, staff_headers):
@@ -71,6 +125,9 @@ def test_join_flow(client, staff_headers):
     assert claims["role"] == "participant"
     assert claims["video"]["roomJoin"] is True
     assert claims["video"]["room"] == meeting["room_name"]
+    assert claims["video"]["canPublish"] is True
+    assert claims["video"]["canPublishData"] is False
+    assert set(claims["video"]["canPublishSources"]) == {"camera", "microphone", "screen_share", "screen_share_audio"}
 
     host = client.post(
         f"/api/v1/meetings/{meeting['meeting_code']}/join",
@@ -78,6 +135,327 @@ def test_join_flow(client, staff_headers):
     )
     assert host.status_code == 200
     assert host.json()["participant"]["role"] == "host"
+    host_claims = json.loads(base64.urlsafe_b64decode(host.json()["token"].split(".")[1] + "==").decode())
+    assert host_claims["video"]["canPublish"] is True
+    assert host_claims["video"]["canPublishData"] is True
+    assert set(host_claims["video"]["canPublishSources"]) == {"camera", "microphone", "screen_share", "screen_share_audio"}
+
+
+def test_microphone_invitation_grants_only_confirmed_participant(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers)
+    joined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "受邀成员"},
+    )
+    participant = joined.json()
+    identity = participant["participant"]["identity"]
+    path = f"/api/v1/meetings/{meeting['meeting_code']}/participants/{identity}/microphone-invitation"
+
+    assert client.post(path).status_code == 401
+    invitation = client.post(path, headers=host_headers(meeting))
+    assert invitation.status_code == 200, invitation.text
+
+    accepted = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/participants/{identity}/microphone",
+        json={"invitation_token": invitation.json()["token"], "participant_token": participant["token"]},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["allowed"] is True
+
+    rejected = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/participants/{identity}/microphone",
+        json={"invitation_token": invitation.json()["token"] + "tampered", "participant_token": participant["token"]},
+    )
+    assert rejected.status_code == 403
+
+
+def test_host_transfer_rotates_credentials(client, staff_headers, monkeypatch):
+    meeting = create_meeting_for(client, staff_headers)
+    host = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": "", "display_name": "原主持", "host_token": meeting["host_token"]},
+    )
+    guest = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "新主持"},
+    )
+    identity = guest.json()["participant"]["identity"]
+    async def fake_participants(_room):
+        return [SimpleNamespace(identity=identity, name="新主持")]
+
+    monkeypatch.setattr("app.routers.meetings.lk.list_participants", fake_participants)
+    transferred = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/participants/{identity}/host",
+        headers=host_headers(meeting),
+    )
+    assert transferred.status_code == 200, transferred.text
+    new_token = transferred.json()["host_token"]
+
+    creator_while_host_online = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        headers=staff_headers,
+        json={"password": meeting["password"], "display_name": "创建人", "host_token": meeting["host_token"]},
+    )
+    assert creator_while_host_online.status_code == 200
+    assert creator_while_host_online.json()["participant"]["role"] == "participant"
+    assert creator_while_host_online.json()["host_token"] is None
+
+    old_host_rejoined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "原主持", "host_token": meeting["host_token"]},
+    )
+    assert old_host_rejoined.json()["participant"]["role"] == "participant"
+    new_host_rejoined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": "", "display_name": "新主持", "host_token": new_token},
+    )
+    assert new_host_rejoined.json()["participant"]["role"] == "host"
+    with SessionLocal() as db:
+        current = db.get(Meeting, meeting["id"])
+        assert current.host_identity == new_host_rejoined.json()["participant"]["identity"]
+        assert current.owner_id is not None
+
+
+def test_host_session_recovery_and_rejoin_use_current_identity(client, staff_headers, monkeypatch):
+    meeting = create_meeting_for(client, staff_headers)
+    old_host = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": "", "display_name": "原主持", "host_token": meeting["host_token"]},
+    ).json()
+    guest = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "新主持"},
+    ).json()
+    identity = guest["participant"]["identity"]
+
+    async def fake_participants(_room):
+        return [SimpleNamespace(identity=identity, name="新主持")]
+
+    monkeypatch.setattr("app.routers.meetings.lk.list_participants", fake_participants)
+    transferred = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/participants/{identity}/host",
+        headers=host_headers(meeting),
+    )
+    assert transferred.status_code == 200, transferred.text
+    recovery_path = f"/api/v1/meetings/{meeting['meeting_code']}/participants/{identity}/host-session"
+    rejected = client.post(recovery_path, json={"participant_token": old_host["token"]})
+    assert rejected.status_code == 403
+
+    recovered = client.post(recovery_path, json={"participant_token": guest["token"]})
+    assert recovered.status_code == 200, recovered.text
+    recovered_token = recovered.json()["host_token"]
+    assert recovered_token != transferred.json()["host_token"]
+    role_updates = []
+
+    async def record_role(_room, updated_identity, role, *_args):
+        role_updates.append((updated_identity, role))
+
+    monkeypatch.setattr("app.routers.meetings.lk.set_participant_role", record_role)
+    rejoined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": "", "display_name": "新主持", "host_token": recovered_token},
+    )
+    assert rejoined.status_code == 200, rejoined.text
+    assert rejoined.json()["participant"]["role"] == "host"
+    assert rejoined.json()["participant"]["identity"] != identity
+    assert role_updates[-1] == (identity, "participant")
+
+    outdated = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "过期主持", "host_token": transferred.json()["host_token"]},
+    )
+    assert outdated.status_code == 200, outdated.text
+    assert outdated.json()["participant"]["role"] == "participant"
+
+
+def test_creator_reclaims_offline_host_and_retains_end_permission(client, staff_headers, monkeypatch):
+    meeting = create_meeting_for(client, staff_headers)
+    original_host = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": "", "display_name": "原主持", "host_token": meeting["host_token"]},
+    ).json()
+    guest = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "参会成员"},
+    ).json()
+
+    async def only_guest_online(_room):
+        return [SimpleNamespace(identity=guest["participant"]["identity"], name="参会成员", attributes={})]
+
+    monkeypatch.setattr("app.routers.meetings.lk.list_participants", only_guest_online)
+    reentered_guest = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "同名参会成员"},
+    )
+    assert reentered_guest.status_code == 200
+    assert reentered_guest.json()["participant"]["role"] == "participant"
+    assert reentered_guest.json()["host_token"] is None
+
+    creator = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        headers=staff_headers,
+        json={"password": "", "display_name": "会议创建人"},
+    )
+    assert creator.status_code == 200, creator.text
+    assert creator.json()["participant"]["role"] == "host"
+    assert creator.json()["host_token"]
+    assert creator.json()["participant"]["identity"] != original_host["participant"]["identity"]
+    with SessionLocal() as db:
+        current = db.get(Meeting, meeting["id"])
+        assert current.host_identity == creator.json()["participant"]["identity"]
+        assert current.host_name == "会议创建人"
+
+    ended = client.post(f"/api/v1/meetings/{meeting['meeting_code']}/end", headers=staff_headers)
+    assert ended.status_code == 200, ended.text
+    assert ended.json()["status"] == "ended"
+
+
+def test_screen_share_can_be_disabled(client, staff_headers):
+    created = client.post(
+        "/api/v1/meetings",
+        headers=staff_headers,
+        json={"title": "禁共享会议", "host_name": "主持人", "screen_share_enabled": False},
+    )
+    meeting = created.json()
+    assert meeting["screen_share_enabled"] is False
+    joined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": "", "display_name": "主持人", "host_token": meeting["host_token"]},
+    )
+    claims = json.loads(base64.urlsafe_b64decode(joined.json()["token"].split(".")[1] + "==").decode())
+    assert set(claims["video"]["canPublishSources"]) == {"camera", "microphone"}
+
+
+def test_join_meeting_without_password(client, staff_headers):
+    created = client.post(
+        "/api/v1/meetings",
+        headers=staff_headers,
+        json={"title": "公开交流会", "host_name": "主持人", "password_required": False},
+    )
+    assert created.status_code == 201, created.text
+    meeting = created.json()
+    assert meeting["password"] == ""
+    assert meeting["password_required"] is False
+
+    public = client.get(f"/api/v1/meetings/{meeting['meeting_code']}")
+    assert public.status_code == 200
+    assert public.json()["password_required"] is False
+
+    joined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": "", "display_name": "访客", "client": "web"},
+    )
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["participant"]["role"] == "participant"
+    assert joined.json()["meeting"]["password_required"] is False
+
+
+def test_first_host_join_starts_recording_once(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers)
+    for _ in range(2):
+        joined = client.post(
+            f"/api/v1/meetings/{meeting['meeting_code']}/join",
+            json={"password": "", "display_name": "主持人", "host_token": meeting["host_token"]},
+        )
+        assert joined.status_code == 200
+    with SessionLocal() as db:
+        recordings = db.query(Recording).filter(Recording.meeting_id == meeting["id"]).all()
+        assert len(recordings) == 1
+        assert db.get(Meeting, meeting["id"]).recording_auto_started is True
+
+
+def test_chat_poll_and_checkin_are_recorded(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers)
+    joined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "参会成员"},
+    )
+    participant = joined.json()
+    headers = {"X-Participant-Token": participant["token"]}
+    code = meeting["meeting_code"]
+
+    sent = client.post(f"/api/v1/meetings/{code}/chat", headers=headers, json={"content": "大家好 👋 https://example.com"})
+    assert sent.status_code == 201, sent.text
+    invalid_file = client.post(
+        f"/api/v1/meetings/{code}/chat/file",
+        headers=headers,
+        json={"file_name": "payload.exe", "content_base64": "QUJD"},
+    )
+    assert invalid_file.status_code == 422
+    uploaded = client.post(
+        f"/api/v1/meetings/{code}/chat/file",
+        headers=headers,
+        json={"file_name": "notes.txt", "content_base64": "QUJD"},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    assert uploaded.json()["download_url"].startswith("https://storage.local/")
+
+    poll = client.post(f"/api/v1/meetings/{code}/polls", headers=host_headers(meeting), json={"question": "周五评审？", "options": ["可以", "不可以"]})
+    assert poll.status_code == 201
+    poll_id = poll.json()["id"]
+    voted = client.post(f"/api/v1/meetings/{code}/polls/{poll_id}/votes", headers=headers, json={"option_index": 0})
+    assert voted.status_code == 201
+    assert client.post(f"/api/v1/meetings/{code}/polls/{poll_id}/votes", headers=headers, json={"option_index": 1}).status_code == 409
+    assert client.post(f"/api/v1/meetings/{code}/polls/{poll_id}/close", headers=host_headers(meeting)).status_code == 200
+
+    checkin = client.post(f"/api/v1/meetings/{code}/checkin", headers=host_headers(meeting), json={"duration_seconds": 60})
+    assert checkin.status_code == 201
+    responded = client.post(f"/api/v1/meetings/{code}/checkin/{checkin.json()['id']}", headers=headers)
+    assert responded.status_code == 201
+    assert client.post(f"/api/v1/meetings/{code}/checkin/{checkin.json()['id']}", headers=headers).status_code == 409
+
+    activities = client.get(f"/api/v1/meetings/{code}/activities", headers=host_headers(meeting))
+    kinds = {item["kind"] for item in activities.json()["items"]}
+    assert {"chat", "chat_file", "poll", "poll_vote", "checkin", "checkin_response"}.issubset(kinds)
+
+
+def test_poll_anonymity_abstention_and_named_results(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers)
+    host = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": "", "display_name": "主持人", "host_token": meeting["host_token"]},
+    ).json()
+    guest = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "参会成员"},
+    ).json()
+    code = meeting["meeting_code"]
+    guest_headers = {"X-Participant-Token": guest["token"]}
+    host_participant_headers = {"X-Participant-Token": host["token"]}
+
+    created = client.post(
+        f"/api/v1/meetings/{code}/polls",
+        headers=host_headers(meeting),
+        json={"question": "匿名方案投票", "options": ["方案 A", "方案 B"], "anonymous": True},
+    )
+    assert created.status_code == 201
+    poll_id = created.json()["id"]
+    initial = client.get(f"/api/v1/meetings/{code}/collaboration", headers=guest_headers).json()["active_poll"]
+    assert initial["anonymous"] is True
+    assert initial["options"][-1] == "弃权（都可以）"
+    abstain_index = len(initial["options"]) - 1
+    voted = client.post(f"/api/v1/meetings/{code}/polls/{poll_id}/votes", headers=guest_headers, json={"option_index": abstain_index})
+    assert voted.status_code == 201, voted.text
+
+    host_view = client.get(f"/api/v1/meetings/{code}/collaboration", headers=host_participant_headers).json()["active_poll"]
+    assert host_view["votes"][abstain_index] == 1
+    assert host_view["ballots"] == []
+    activities = client.get(f"/api/v1/meetings/{code}/activities", headers=host_headers(meeting)).json()["items"]
+    anonymous_vote = next(item for item in activities if item["kind"] == "poll_vote" and item["payload"]["poll_id"] == poll_id)
+    assert anonymous_vote["actor_name"] == "匿名参会者"
+    assert anonymous_vote["actor_identity"] == "anonymous"
+    assert client.post(f"/api/v1/meetings/{code}/polls/{poll_id}/close", headers=host_headers(meeting)).status_code == 200
+
+    named = client.post(
+        f"/api/v1/meetings/{code}/polls",
+        headers=host_headers(meeting),
+        json={"question": "实名方案投票", "options": ["方案 A", "方案 B"], "anonymous": False},
+    )
+    named_id = named.json()["id"]
+    assert client.post(f"/api/v1/meetings/{code}/polls/{named_id}/votes", headers=guest_headers, json={"option_index": 0}).status_code == 201
+    named_view = client.get(f"/api/v1/meetings/{code}/collaboration", headers=host_participant_headers).json()["active_poll"]
+    assert named_view["anonymous"] is False
+    assert named_view["ballots"] == [{"identity": guest["participant"]["identity"], "name": "参会成员", "option_index": 0, "created_at": named_view["ballots"][0]["created_at"]}]
 
 
 def test_locked_meeting_rejects_new_participants(client, staff_headers):
@@ -233,6 +611,8 @@ def test_recording_lifecycle(client, staff_headers):
     )
     assert started.status_code == 201
     recording_id = started.json()["id"]
+    public = client.get(f"/api/v1/meetings/{meeting['meeting_code']}")
+    assert public.json()["recording_active"] is True
 
     invalid_layout = client.post(
         f"/api/v1/meetings/{meeting['meeting_code']}/recordings",
@@ -248,6 +628,9 @@ def test_recording_lifecycle(client, staff_headers):
         recording.size_bytes = 1024
         db.commit()
 
+    public = client.get(f"/api/v1/meetings/{meeting['meeting_code']}")
+    assert public.json()["recording_active"] is False
+
     detail = client.get(f"/api/v1/recordings/{recording_id}", headers=host_headers(meeting))
     assert detail.status_code == 200
     assert detail.json()["download_url"].startswith("https://storage.local/")
@@ -259,6 +642,13 @@ def test_recording_lifecycle(client, staff_headers):
 
     removed = client.delete(f"/api/v1/recordings/{recording_id}", headers=host_headers(meeting))
     assert removed.status_code == 204
+    assert client.get(f"/api/v1/recordings/{recording_id}", headers=host_headers(meeting)).status_code == 404
+    listed_after_delete = client.get("/api/v1/recordings", headers=staff_headers)
+    assert all(item["id"] != recording_id for item in listed_after_delete.json()["items"])
+    with SessionLocal() as db:
+        deleted = db.get(Recording, recording_id)
+        assert deleted.status == "deleted"
+        assert deleted.deleted_at is not None
 
 
 def test_usage_aggregates_sessions(client, staff_headers):
@@ -281,6 +671,309 @@ def test_tenant_endpoint(client, staff_headers):
     assert response.json()["slug"] == "default"
 
 
+def test_usage_rejects_reversed_date_range(client, staff_headers):
+    response = client.get("/api/v1/usage", headers=staff_headers, params={"from": "2026-02-02", "to": "2026-02-01"})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_date_range"
+
+
+def test_security_headers_are_present(client):
+    response = client.get("/api/v1/health")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "SAMEORIGIN"
+    assert "camera=(self)" in response.headers["permissions-policy"]
+
+
+def test_deleted_recording_is_purged_after_retention(client, staff_headers, monkeypatch):
+    meeting = create_meeting_for(client, staff_headers)
+    client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "张三"},
+    )
+    started = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/recordings",
+        headers=host_headers(meeting),
+        json={"layout": "grid"},
+    )
+    recording_id = started.json()["id"]
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        recording.status = "completed"
+        db.commit()
+
+    removed = client.delete(f"/api/v1/recordings/{recording_id}", headers=host_headers(meeting))
+    assert removed.status_code == 204
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        recording.deleted_at = utcnow() - timedelta(days=91)
+        db.commit()
+
+    def fail_delete(_key):
+        raise OSError("storage offline")
+
+    monkeypatch.setattr("app.maintenance.storage.delete_object", fail_delete)
+    assert purge_deleted_recordings() == 0
+    with SessionLocal() as db:
+        assert db.get(Recording, recording_id) is not None
+
+    deleted_keys = []
+    monkeypatch.setattr("app.maintenance.storage.delete_object", lambda key: deleted_keys.append(key))
+    assert purge_deleted_recordings() == 1
+    assert len(deleted_keys) == 1
+    assert deleted_keys[0].endswith(f"{recording_id}.mp4")
+    with SessionLocal() as db:
+        assert db.get(Recording, recording_id) is None
+
+
+def test_system_settings_and_ai_test(client, staff_headers, monkeypatch):
+    default = client.get("/api/v1/settings", headers=staff_headers)
+    assert default.status_code == 200
+    assert default.json()["ai_enabled"] is False
+
+    missing_key = client.put(
+        "/api/v1/settings",
+        headers=staff_headers,
+        json={
+            "allowed_file_extensions": ["txt", "png"],
+            "max_file_size_bytes": 1024 * 1024,
+            "ai_base_url": "https://api.example.com/v1",
+            "ai_model": "test-model",
+            "ai_transcription_model": "whisper-1",
+            "ai_enabled": True,
+            "transcription_enabled": True,
+            "summary_enabled": True,
+        },
+    )
+    assert missing_key.status_code == 422
+
+    payload = {
+        "allowed_file_extensions": ["txt", "png"],
+        "max_file_size_bytes": 1024 * 1024,
+        "ai_base_url": "https://api.example.com/v1",
+        "api_key": "secret-ai-key",
+        "ai_model": "test-model",
+        "ai_transcription_model": "whisper-1",
+        "ai_enabled": True,
+        "transcription_enabled": True,
+        "summary_enabled": True,
+    }
+    updated = client.put("/api/v1/settings", headers=staff_headers, json=payload)
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["api_key_configured"] is True
+    assert "api_key" not in updated.json()
+
+    monkeypatch.setattr("app.routers.settings.test_ai_connection", lambda settings: "连接成功")
+    tested = client.post("/api/v1/settings/test-ai", headers=staff_headers)
+    assert tested.status_code == 200
+    assert tested.json()["ok"] is True
+
+
+def test_ai_transcript_and_summary_are_saved(client, staff_headers, monkeypatch):
+    meeting = create_meeting_for(client, staff_headers)
+    client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "张三"},
+    )
+    started = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/recordings",
+        headers=host_headers(meeting),
+        json={"layout": "grid"},
+    )
+    recording_id = started.json()["id"]
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        recording.status = "completed"
+        settings = db.get(SystemSetting, recording.tenant_id)
+        if settings is None:
+            settings = SystemSetting(tenant_id=recording.tenant_id)
+            db.add(settings)
+        settings.ai_enabled = True
+        settings.ai_api_key_enc = encrypt("test-key")
+        db.commit()
+
+    monkeypatch.setattr("app.ai_service.storage.download_file", lambda key, path: None)
+    monkeypatch.setattr("app.ai_service._transcribe", lambda settings, path: "会议转录内容")
+    monkeypatch.setattr("app.ai_service._summarize", lambda settings, transcript: "会议摘要与行动项")
+    process_recording_ai(recording_id)
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        assert recording.ai_status == "completed"
+        assert recording.transcript == "会议转录内容"
+        assert recording.summary == "会议摘要与行动项"
+
+
+def test_invalid_pagination_cursor_is_rejected(client, staff_headers):
+    response = client.get("/api/v1/meetings", headers=staff_headers, params={"cursor": "not-valid"})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_cursor"
+
+
+def test_active_recording_cannot_be_deleted(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers)
+    client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "张三"},
+    )
+    started = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/recordings",
+        headers=host_headers(meeting),
+        json={"layout": "grid"},
+    )
+    recording_id = started.json()["id"]
+    removed = client.delete(f"/api/v1/recordings/{recording_id}", headers=host_headers(meeting))
+    assert removed.status_code == 409
+    assert removed.json()["error"]["code"] == "recording_still_active"
+    with SessionLocal() as db:
+        assert db.get(Recording, recording_id) is not None
+
+
+def test_empty_room_does_not_end_meeting(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers)
+    client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "张三"},
+    )
+    with SessionLocal() as db:
+        event = SimpleNamespace(event="room_finished", room=SimpleNamespace(name=meeting["room_name"]))
+        _handle_livekit_event(db, event)
+        current = db.get(Meeting, meeting["id"])
+        assert current.status == "active"
+        assert current.ended_at is None
+        open_sessions = db.query(ParticipantSession).filter(
+            ParticipantSession.meeting_id == meeting["id"], ParticipantSession.left_at.is_(None)
+        )
+        assert open_sessions.count() == 0
+
+    rejoined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "再次加入"},
+    )
+    assert rejoined.status_code == 200
+
+
+def test_health_does_not_expose_internal_errors(client, monkeypatch):
+    async def fail_list_rooms():
+        raise RuntimeError("internal-credential-detail")
+
+    monkeypatch.setattr("app.routers.health.lk.list_rooms", fail_list_rooms)
+    response = client.get("/api/v1/health")
+    assert response.status_code == 200
+    livekit = next(check for check in response.json()["checks"] if check["name"] == "livekit")
+    assert livekit["ok"] is False
+    assert "internal-credential-detail" not in livekit["detail"]
+
+
+def test_usage_counts_only_overlap_and_splits_midnight(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers)
+    client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "跨天参会"},
+    )
+    with SessionLocal() as db:
+        session = db.query(ParticipantSession).filter(ParticipantSession.meeting_id == meeting["id"]).one()
+        session.joined_at = datetime(2030, 1, 1, 23, 30)
+        session.left_at = datetime(2030, 1, 2, 0, 30)
+        db.commit()
+
+    response = client.get(
+        "/api/v1/usage", headers=staff_headers, params={"from": "2030-01-02", "to": "2030-01-02"}
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["participant_minutes"] == 30
+    assert payload["series"] == [{"date": "2030-01-02", "participant_minutes": 30, "recording_seconds": 0}]
+
+
+def test_forwarded_ip_is_only_trusted_from_configured_proxy():
+    direct = SimpleNamespace(client=SimpleNamespace(host="198.51.100.10"), headers={"x-forwarded-for": "203.0.113.9"})
+    assert client_ip(direct) == "198.51.100.10"
+    proxied = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={"x-forwarded-for": "203.0.113.9, 127.0.0.1"})
+    assert client_ip(proxied) == "203.0.113.9"
+
+
+def test_operator_can_manage_meetings_but_not_advanced_settings(client, staff_headers):
+    created = client.post(
+        "/api/v1/users",
+        headers=staff_headers,
+        json={"username": "operator_one", "display_name": "会议管理员", "password": "operator-password", "role": "operator"},
+    )
+    assert created.status_code == 201
+    operator_headers = login_headers(client, "operator_one", "operator-password")
+    meeting = client.post(
+        "/api/v1/meetings", headers=operator_headers, json={"title": "角色会议", "host_name": "会议管理员"}
+    )
+    assert meeting.status_code == 201
+    assert client.get("/api/v1/tenant", headers=operator_headers).status_code == 200
+    for path in ("/api/v1/users", "/api/v1/webhooks", "/api/v1/api-keys"):
+        response = client.get(path, headers=operator_headers)
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "admin_required"
+
+
+def test_admin_user_management_and_last_admin_protection(client, staff_headers):
+    users = client.get("/api/v1/users", headers=staff_headers)
+    assert users.status_code == 200
+    admin_id = next(item["id"] for item in users.json()["items"] if item["username"] == "admin")
+    demoted = client.patch(f"/api/v1/users/{admin_id}", headers=staff_headers, json={"role": "operator"})
+    assert demoted.status_code == 409
+    assert demoted.json()["error"]["code"] == "cannot_demote_self"
+
+    created = client.post(
+        "/api/v1/users",
+        headers=staff_headers,
+        json={"username": "second_admin", "display_name": "第二管理员", "password": "second-password", "role": "admin"},
+    )
+    assert created.status_code == 201
+    assert created.json()["role"] == "admin"
+    duplicate = client.post(
+        "/api/v1/users",
+        headers=staff_headers,
+        json={"username": "second_admin", "display_name": "重复用户", "password": "second-password", "role": "admin"},
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"]["code"] == "username_exists"
+
+
+def test_logout_and_password_change_revoke_sessions(client, staff_headers):
+    created = client.post(
+        "/api/v1/users",
+        headers=staff_headers,
+        json={"username": "password_user", "display_name": "密码用户", "password": "initial-password", "role": "operator"},
+    )
+    assert created.status_code == 201
+    token = login_headers(client, "password_user", "initial-password")["Authorization"].split(" ", 1)[1]
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.post("/api/v1/auth/logout", headers=headers).status_code == 204
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+
+    headers = login_headers(client, "password_user", "initial-password")
+    changed = client.post(
+        "/api/v1/auth/password", headers=headers, json={"current_password": "initial-password", "new_password": "changed-password"}
+    )
+    assert changed.status_code == 200
+    assert changed.json()["must_change_password"] is False
+    old_login = client.post("/api/v1/auth/login", json={"username": "password_user", "password": "initial-password"})
+    assert old_login.status_code == 401
+    assert client.post("/api/v1/auth/login", json={"username": "password_user", "password": "changed-password"}).status_code == 200
+
+
+def test_meeting_credentials_are_random_and_unique(client, staff_headers):
+    meetings = [create_meeting_for(client, staff_headers, title=f"随机会议 {index}") for index in range(12)]
+    codes = {meeting["meeting_code"] for meeting in meetings}
+    assert len(codes) == len(meetings)
+    assert all(len(meeting["meeting_code"]) == 9 and meeting["meeting_code"].isdigit() for meeting in meetings)
+    assert all(len(meeting["password"]) == 6 and meeting["password"].isdigit() for meeting in meetings)
+
+
+def test_gzip_and_frontend_cache_headers(client):
+    openapi = client.get("/api/openapi.json", headers={"Accept-Encoding": "gzip"})
+    assert openapi.status_code == 200
+    assert openapi.headers["content-encoding"] == "gzip"
+    frontend = client.get("/")
+    assert frontend.status_code == 200
+    assert frontend.headers["cache-control"] == "no-cache"
+
+
 def create_meeting_for(client, staff_headers, title="测试会议"):
     response = client.post(
         "/api/v1/meetings",
@@ -293,3 +986,9 @@ def create_meeting_for(client, staff_headers, title="测试会议"):
 
 def host_headers(meeting):
     return {"X-Host-Token": meeting["host_token"]}
+
+
+def login_headers(client, username, password):
+    response = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['token']}"}

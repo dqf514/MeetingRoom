@@ -43,6 +43,16 @@ def delete_object(object_key: str) -> None:
     client().delete_object(Bucket=settings.s3_bucket, Key=object_key)
 
 
+def upload_bytes(object_key: str, content: bytes, mime_type: str) -> None:
+    settings = get_settings()
+    client().put_object(Bucket=settings.s3_bucket, Key=object_key, Body=content, ContentType=mime_type)
+
+
+def download_file(object_key: str, destination: str) -> None:
+    settings = get_settings()
+    client().download_file(Bucket=settings.s3_bucket, Key=object_key, Filename=destination)
+
+
 def bucket_exists() -> bool:
     settings = get_settings()
     try:

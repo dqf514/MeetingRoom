@@ -2,17 +2,60 @@ import { ApiError, apiRequest } from './client';
 import type {
   ApiKeyCreated,
   ApiKeyInfo,
+  ChatMessage,
+  CollaborationState,
   Health,
   JoinResponse,
+  LoginResponse,
   Meeting,
+  MeetingActivity,
   MeetingCreated,
   Page,
   Participant,
   Recording,
+  SystemSettings,
   Tenant,
   Usage,
+  User,
+  UserRole,
   WebhookSubscription,
 } from './types';
+
+export function login(username: string, password: string): Promise<LoginResponse> {
+  return apiRequest<LoginResponse>('/auth/login', { method: 'POST', body: { username, password } });
+}
+
+export function getCurrentUser(token: string): Promise<User> {
+  return apiRequest<User>('/auth/me', { accessCode: token });
+}
+
+export function logout(token: string): Promise<void> {
+  return apiRequest<void>('/auth/logout', { method: 'POST', accessCode: token });
+}
+
+export function changePassword(token: string, currentPassword: string, newPassword: string): Promise<User> {
+  return apiRequest<User>('/auth/password', {
+    method: 'POST',
+    accessCode: token,
+    body: { current_password: currentPassword, new_password: newPassword },
+  });
+}
+
+export function listUsers(token: string): Promise<{ items: User[] }> {
+  return apiRequest<{ items: User[] }>('/users', { accessCode: token });
+}
+
+export function listUserOptions(token: string): Promise<{ items: User[] }> {
+  return apiRequest<{ items: User[] }>('/users/options', { accessCode: token });
+}
+
+export function createUser(token: string, payload: { username: string; display_name: string; password: string; role: UserRole }): Promise<User> {
+  return apiRequest<User>('/users', { method: 'POST', accessCode: token, body: payload });
+}
+
+export function updateUser(token: string, id: string, payload: { display_name?: string; password?: string; role?: UserRole; active?: boolean }): Promise<User> {
+  return apiRequest<User>(`/users/${encodeURIComponent(id)}`, { method: 'PATCH', accessCode: token, body: payload });
+}
 
 /* ------------------------------------------------------------------ health */
 
@@ -32,9 +75,10 @@ export async function getHealth(): Promise<Health> {
 
 export function createMeeting(
   accessCode: string,
-  payload: { title: string; host_name: string; max_participants?: number; recording_enabled?: boolean },
+  payload: { title: string; host_name?: string; host_user_id?: string; max_participants?: number; recording_enabled?: boolean; password_required?: boolean; screen_share_enabled?: boolean },
+  idempotencyKey?: string,
 ): Promise<MeetingCreated> {
-  return apiRequest<MeetingCreated>('/meetings', { method: 'POST', body: payload, accessCode });
+  return apiRequest<MeetingCreated>('/meetings', { method: 'POST', body: payload, accessCode, idempotencyKey });
 }
 
 export function listMeetings(
@@ -51,36 +95,115 @@ export function getMeeting(code: string): Promise<Meeting> {
 export function joinMeeting(
   code: string,
   payload: { password: string; display_name: string; client?: string; host_token?: string },
+  accessCode = '',
 ): Promise<JoinResponse> {
   return apiRequest<JoinResponse>(`/meetings/${encodeURIComponent(code)}/join`, {
     method: 'POST',
     body: payload,
+    accessCode: accessCode || undefined,
   });
 }
 
-export function endMeeting(code: string, hostToken: string): Promise<Meeting> {
+export function endMeeting(code: string, hostToken: string, accessCode = ''): Promise<Meeting> {
   return apiRequest<Meeting>(`/meetings/${encodeURIComponent(code)}/end`, {
     method: 'POST',
     hostToken,
+    accessCode: accessCode || undefined,
   });
 }
 
 export function patchMeeting(
   code: string,
   hostToken: string,
-  payload: { locked?: boolean; title?: string; max_participants?: number },
+  payload: { locked?: boolean; title?: string; host_user_id?: string; max_participants?: number; screen_share_enabled?: boolean; recording_enabled?: boolean },
+  accessCode = '',
 ): Promise<Meeting> {
   return apiRequest<Meeting>(`/meetings/${encodeURIComponent(code)}`, {
     method: 'PATCH',
     body: payload,
     hostToken,
+    accessCode: accessCode || undefined,
   });
+}
+
+export function resetMeetingPassword(code: string, accessCode: string): Promise<{ password: string }> {
+  return apiRequest<{ password: string }>(`/meetings/${encodeURIComponent(code)}/password/reset`, { method: 'POST', accessCode });
 }
 
 export function listParticipants(code: string, hostToken: string): Promise<{ items: Participant[] }> {
   return apiRequest<{ items: Participant[] }>(`/meetings/${encodeURIComponent(code)}/participants`, {
     hostToken,
   });
+}
+
+export function transferHost(code: string, hostToken: string, identity: string): Promise<{ host_token: string; identity: string }> {
+  return apiRequest<{ host_token: string; identity: string }>(`/meetings/${encodeURIComponent(code)}/participants/${encodeURIComponent(identity)}/host`, {
+    method: 'POST',
+    hostToken,
+  });
+}
+
+export function recoverHostSession(code: string, identity: string, participantToken: string): Promise<{ host_token: string; identity: string }> {
+  return apiRequest<{ host_token: string; identity: string }>(`/meetings/${encodeURIComponent(code)}/participants/${encodeURIComponent(identity)}/host-session`, {
+    method: 'POST',
+    body: { participant_token: participantToken },
+  });
+}
+
+export function createMicrophoneInvitation(code: string, hostToken: string, identity: string): Promise<{ token: string }> {
+  return apiRequest<{ token: string }>(`/meetings/${encodeURIComponent(code)}/participants/${encodeURIComponent(identity)}/microphone-invitation`, {
+    method: 'POST',
+    hostToken,
+  });
+}
+
+export function acceptMicrophoneInvitation(code: string, identity: string, invitationToken: string, participantToken: string): Promise<{ allowed: boolean }> {
+  return apiRequest<{ allowed: boolean }>(`/meetings/${encodeURIComponent(code)}/participants/${encodeURIComponent(identity)}/microphone`, {
+    method: 'POST',
+    body: { invitation_token: invitationToken, participant_token: participantToken },
+  });
+}
+
+/* ------------------------------------------------------------ collaboration */
+
+export function listChat(code: string, participantToken: string, afterId?: string): Promise<{ items: ChatMessage[] }> {
+  return apiRequest<{ items: ChatMessage[] }>(`/meetings/${encodeURIComponent(code)}/chat`, { participantToken, query: { after_id: afterId || undefined } });
+}
+
+export function sendChat(code: string, participantToken: string, content: string): Promise<ChatMessage> {
+  return apiRequest<ChatMessage>(`/meetings/${encodeURIComponent(code)}/chat`, { method: 'POST', participantToken, body: { content } });
+}
+
+export function sendChatFile(code: string, participantToken: string, fileName: string, contentBase64: string): Promise<ChatMessage> {
+  return apiRequest<ChatMessage>(`/meetings/${encodeURIComponent(code)}/chat/file`, { method: 'POST', participantToken, body: { file_name: fileName, content_base64: contentBase64 } });
+}
+
+export function getCollaborationState(code: string, participantToken: string): Promise<CollaborationState> {
+  return apiRequest<CollaborationState>(`/meetings/${encodeURIComponent(code)}/collaboration`, { participantToken });
+}
+
+export function createPoll(code: string, hostToken: string, question: string, options: string[], anonymous = false): Promise<{ id: string }> {
+  return apiRequest<{ id: string }>(`/meetings/${encodeURIComponent(code)}/polls`, { method: 'POST', hostToken, body: { question, options, anonymous } });
+}
+
+export function votePoll(code: string, participantToken: string, pollId: string, optionIndex: number): Promise<{ ok: boolean }> {
+  return apiRequest<{ ok: boolean }>(`/meetings/${encodeURIComponent(code)}/polls/${encodeURIComponent(pollId)}/votes`, { method: 'POST', participantToken, body: { option_index: optionIndex } });
+}
+
+export function closePoll(code: string, hostToken: string, pollId: string): Promise<{ ok: boolean }> {
+  return apiRequest<{ ok: boolean }>(`/meetings/${encodeURIComponent(code)}/polls/${encodeURIComponent(pollId)}/close`, { method: 'POST', hostToken });
+}
+
+export function startCheckIn(code: string, hostToken: string, durationSeconds = 60): Promise<{ id: string; deadline: string }> {
+  return apiRequest<{ id: string; deadline: string }>(`/meetings/${encodeURIComponent(code)}/checkin`, { method: 'POST', hostToken, body: { duration_seconds: durationSeconds } });
+}
+
+export function respondCheckIn(code: string, participantToken: string, checkInId: string): Promise<{ ok: boolean }> {
+  return apiRequest<{ ok: boolean }>(`/meetings/${encodeURIComponent(code)}/checkin/${encodeURIComponent(checkInId)}`, { method: 'POST', participantToken });
+}
+
+export function listMeetingActivities(code: string, hostToken = '', accessCode = ''): Promise<{ items: MeetingActivity[] }> {
+  return apiRequest<{ items: MeetingActivity[] }>(`/meetings/${encodeURIComponent(code)}/activities`, { hostToken: hostToken || undefined, accessCode: accessCode || undefined });
 }
 
 /* -------------------------------------------------------------- recordings */
@@ -93,9 +216,10 @@ export function startRecording(code: string, hostToken: string, layout?: string)
   });
 }
 
-export function listMeetingRecordings(code: string, hostToken: string): Promise<{ items: Recording[] }> {
+export function listMeetingRecordings(code: string, hostToken: string, accessCode = ''): Promise<{ items: Recording[] }> {
   return apiRequest<{ items: Recording[] }>(`/meetings/${encodeURIComponent(code)}/recordings`, {
     hostToken,
+    accessCode: accessCode || undefined,
   });
 }
 
@@ -106,12 +230,12 @@ export function stopRecording(id: string, hostToken: string): Promise<Recording>
   });
 }
 
-export function getRecording(id: string, hostToken: string): Promise<Recording> {
-  return apiRequest<Recording>(`/recordings/${encodeURIComponent(id)}`, { hostToken });
+export function getRecording(id: string, hostToken = '', accessCode = ''): Promise<Recording> {
+  return apiRequest<Recording>(`/recordings/${encodeURIComponent(id)}`, { hostToken: hostToken || undefined, accessCode: accessCode || undefined });
 }
 
-export function deleteRecording(id: string, hostToken: string): Promise<void> {
-  return apiRequest<void>(`/recordings/${encodeURIComponent(id)}`, { method: 'DELETE', hostToken });
+export function deleteRecording(id: string, hostToken = '', accessCode = ''): Promise<void> {
+  return apiRequest<void>(`/recordings/${encodeURIComponent(id)}`, { method: 'DELETE', hostToken: hostToken || undefined, accessCode: accessCode || undefined });
 }
 
 export function listRecordings(
@@ -119,6 +243,18 @@ export function listRecordings(
   params: { meeting_code?: string; status?: string; limit?: number; cursor?: string | null } = {},
 ): Promise<Page<Recording>> {
   return apiRequest<Page<Recording>>('/recordings', { query: { ...params }, accessCode });
+}
+
+export function getSystemSettings(accessCode: string): Promise<SystemSettings> {
+  return apiRequest<SystemSettings>('/settings', { accessCode });
+}
+
+export function updateSystemSettings(accessCode: string, payload: Omit<SystemSettings, 'api_key_configured'> & { api_key?: string }): Promise<SystemSettings> {
+  return apiRequest<SystemSettings>('/settings', { method: 'PUT', accessCode, body: payload });
+}
+
+export function testAiConnection(accessCode: string): Promise<{ ok: boolean; detail: string }> {
+  return apiRequest<{ ok: boolean; detail: string }>('/settings/test-ai', { method: 'POST', accessCode });
 }
 
 /* ---------------------------------------------------------------- webhooks */

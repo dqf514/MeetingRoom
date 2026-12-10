@@ -1,10 +1,19 @@
-import type { JoinResponse } from '../api/types';
+import type { JoinResponse, LoginResponse } from '../api/types';
 
-const ACCESS_CODE_KEY = 'mc_access_code';
 const DISPLAY_NAME_KEY = 'mc_display_name';
 const DEFAULT_HOST_TOKEN_KEY = 'mc_host_token_default';
+const AUTH_SESSION_KEY = 'mc_auth_session';
+const THEME_KEY = 'mc_theme';
 
-export const ACCESS_CODE_EVENT = 'mc:access-code-change';
+export type Theme = 'light' | 'dark';
+
+export function getTheme(): Theme {
+  return safeGet(window.localStorage, THEME_KEY) === 'dark' ? 'dark' : 'light';
+}
+
+export function setTheme(theme: Theme): void {
+  safeSet(window.localStorage, THEME_KEY, theme);
+}
 
 function safeGet(storage: Storage | undefined, key: string): string | null {
   try {
@@ -30,20 +39,24 @@ function safeRemove(storage: Storage | undefined, key: string): void {
   }
 }
 
-/* --------------------------------------------------------------- access code */
-
-export function getAccessCode(): string {
-  return safeGet(window.localStorage, ACCESS_CODE_KEY) ?? '';
+export function getAuthSession(): LoginResponse | null {
+  const raw = safeGet(window.sessionStorage, AUTH_SESSION_KEY);
+  if (!raw) return null;
+  try {
+    const session = JSON.parse(raw) as LoginResponse;
+    if (!session.token || !session.user?.id || new Date(session.expires_at).getTime() <= Date.now()) return null;
+    return session;
+  } catch {
+    return null;
+  }
 }
 
-export function setAccessCode(code: string): void {
-  safeSet(window.localStorage, ACCESS_CODE_KEY, code.trim());
-  window.dispatchEvent(new CustomEvent(ACCESS_CODE_EVENT));
+export function setAuthSession(session: LoginResponse): void {
+  safeSet(window.sessionStorage, AUTH_SESSION_KEY, JSON.stringify(session));
 }
 
-export function clearAccessCode(): void {
-  safeRemove(window.localStorage, ACCESS_CODE_KEY);
-  window.dispatchEvent(new CustomEvent(ACCESS_CODE_EVENT));
+export function clearAuthSession(): void {
+  safeRemove(window.sessionStorage, AUTH_SESSION_KEY);
 }
 
 /* -------------------------------------------------------------- display name */
@@ -63,14 +76,16 @@ export function hostTokenKey(code: string): string {
 }
 
 export function getHostToken(code: string): string {
-  return safeGet(window.sessionStorage, hostTokenKey(code)) ?? '';
+  return safeGet(window.localStorage, hostTokenKey(code)) ?? safeGet(window.sessionStorage, hostTokenKey(code)) ?? '';
 }
 
 export function setHostToken(code: string, token: string): void {
-  safeSet(window.sessionStorage, hostTokenKey(code), token);
+  safeSet(window.localStorage, hostTokenKey(code), token);
+  safeRemove(window.sessionStorage, hostTokenKey(code));
 }
 
 export function clearHostToken(code: string): void {
+  safeRemove(window.localStorage, hostTokenKey(code));
   safeRemove(window.sessionStorage, hostTokenKey(code));
 }
 
@@ -94,14 +109,30 @@ export function joinSessionKey(code: string): string {
   return `mc_join_${code}`;
 }
 
+function tokenIsCurrent(token: string): boolean {
+  try {
+    const encoded = token.split('.')[1];
+    if (!encoded) return false;
+    const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(normalized)) as { exp?: number };
+    return typeof payload.exp === 'number' && payload.exp > Date.now() / 1000 + 30;
+  } catch {
+    return false;
+  }
+}
+
 export function getJoinSession(code: string): JoinResponse | null {
   const raw = safeGet(window.sessionStorage, joinSessionKey(code));
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as JoinResponse;
-    if (!parsed?.token || !parsed?.ws_url || parsed.meeting?.meeting_code !== code) return null;
+    if (!parsed?.token || !parsed?.ws_url || parsed.meeting?.meeting_code !== code || !tokenIsCurrent(parsed.token)) {
+      safeRemove(window.sessionStorage, joinSessionKey(code));
+      return null;
+    }
     return parsed;
   } catch {
+    safeRemove(window.sessionStorage, joinSessionKey(code));
     return null;
   }
 }

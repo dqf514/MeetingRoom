@@ -15,8 +15,8 @@ from ..deps import (
 )
 from ..errors import AppError
 from ..events import emit
-from ..models import Meeting, Recording, Tenant, new_id
-from ..pagination import decode_cursor, page
+from ..models import Meeting, Recording, Tenant, new_id, utcnow
+from ..pagination import decode_cursor, encode_cursor
 from ..schemas import RecordingCreate, RecordingListOut, RecordingOut
 
 router = APIRouter(tags=["recordings"])
@@ -35,6 +35,11 @@ def recording_out(recording: Recording, meeting_code: str, download_url: str | N
         duration_sec=recording.duration_sec,
         size_bytes=recording.size_bytes,
         error=recording.error,
+        deleted_at=recording.deleted_at,
+        transcript=recording.transcript,
+        summary=recording.summary,
+        ai_status=recording.ai_status,
+        ai_error=recording.ai_error,
         download_url=download_url,
     )
 
@@ -107,7 +112,7 @@ async def start_recording(
 async def list_meeting_recordings(meeting: Meeting = Depends(meeting_admin), db: Session = Depends(get_db)):
     items = (
         db.query(Recording)
-        .filter(Recording.meeting_id == meeting.id)
+        .filter(Recording.meeting_id == meeting.id, Recording.status != "deleted")
         .order_by(Recording.started_at.desc())
         .all()
     )
@@ -124,13 +129,15 @@ async def list_recordings(
     db: Session = Depends(get_db),
 ):
     query = db.query(Recording, Meeting.meeting_code).join(Meeting, Recording.meeting_id == Meeting.id)
-    query = query.filter(Recording.tenant_id == auth.tenant_id)
+    query = query.filter(Recording.tenant_id == auth.tenant_id, Recording.status != "deleted")
     if meeting_code:
         query = query.filter(Meeting.meeting_code == meeting_code)
     if status:
         query = query.filter(Recording.status == status)
-    rows = query.order_by(Recording.started_at.desc()).all()
-    window, next_cursor = page(rows, limit, decode_cursor(cursor))
+    offset = decode_cursor(cursor)
+    rows = query.order_by(Recording.started_at.desc(), Recording.id.desc()).offset(offset).limit(limit + 1).all()
+    window = rows[:limit]
+    next_cursor = encode_cursor(offset + limit) if len(rows) > limit else None
     return RecordingListOut(
         items=[recording_out(recording, code) for recording, code in window],
         next_cursor=next_cursor,
@@ -163,11 +170,9 @@ async def stop_recording(recording: Recording = Depends(recording_admin), db: Se
 
 @router.delete("/recordings/{recording_id}", status_code=204)
 async def delete_recording(recording: Recording = Depends(recording_admin), db: Session = Depends(get_db)):
-    if recording.object_key:
-        try:
-            storage.delete_object(recording.object_key)
-        except Exception:
-            pass
-    db.delete(recording)
+    if recording.status in {"starting", "active"}:
+        raise AppError("recording_still_active", "请先停止录制，再删除录制文件", 409)
+    recording.status = "deleted"
+    recording.deleted_at = utcnow()
     db.commit()
     return Response(status_code=204)

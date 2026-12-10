@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, PlainSerializer
 
@@ -21,6 +21,10 @@ class MeetingOut(BaseModel):
     host_name: str
     status: str
     locked: bool
+    password_required: bool
+    recording_active: bool
+    screen_share_enabled: bool
+    recording_enabled: bool
     max_participants: int
     room_name: str
     created_at: UtcDatetime
@@ -37,15 +41,21 @@ class MeetingCreatedOut(MeetingOut):
 
 class MeetingCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    host_name: str = Field(min_length=1, max_length=100)
+    host_name: str | None = Field(default=None, max_length=100)
+    host_user_id: str | None = None
     max_participants: int = Field(default=50, ge=2, le=500)
     recording_enabled: bool = True
+    password_required: bool = True
+    screen_share_enabled: bool = True
 
 
 class MeetingPatch(BaseModel):
     locked: bool | None = None
     title: str | None = Field(default=None, min_length=1, max_length=200)
+    host_user_id: str | None = None
     max_participants: int | None = Field(default=None, ge=2, le=500)
+    screen_share_enabled: bool | None = None
+    recording_enabled: bool | None = None
 
 
 class MeetingListOut(BaseModel):
@@ -71,6 +81,7 @@ class JoinResponse(BaseModel):
     ws_url: str
     meeting: MeetingOut
     participant: ParticipantIdentityOut
+    host_token: str | None = None
 
 
 class TrackOut(BaseModel):
@@ -93,6 +104,87 @@ class ParticipantListOut(BaseModel):
     items: list[ParticipantOut]
 
 
+class MediaInvitationOut(BaseModel):
+    token: str
+
+
+class MediaPermissionRequest(BaseModel):
+    invitation_token: str = Field(min_length=1)
+    participant_token: str = Field(min_length=1)
+
+
+class ParticipantTokenRequest(BaseModel):
+    participant_token: str = Field(min_length=1)
+
+
+class MediaPermissionOut(BaseModel):
+    allowed: bool
+
+
+class HostTransferOut(BaseModel):
+    host_token: str
+    identity: str
+
+
+class ChatMessageOut(BaseModel):
+    id: str
+    kind: str
+    author_identity: str
+    author_name: str
+    content: str
+    file_name: str | None
+    file_size: int | None
+    mime_type: str | None
+    download_url: str | None = None
+    created_at: UtcDatetime
+
+
+class ChatListOut(BaseModel):
+    items: list[ChatMessageOut]
+
+
+class ChatCreate(BaseModel):
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class ChatFileCreate(BaseModel):
+    file_name: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(default="application/octet-stream", max_length=128)
+    content_base64: str = Field(min_length=4)
+
+
+class PollCreate(BaseModel):
+    question: str = Field(min_length=1, max_length=200)
+    options: list[str] = Field(min_length=2, max_length=6)
+    anonymous: bool = False
+
+
+class VoteCreate(BaseModel):
+    option_index: int = Field(ge=0)
+
+
+class CheckInCreate(BaseModel):
+    duration_seconds: int = Field(default=60, ge=15, le=600)
+
+
+class ActivityOut(BaseModel):
+    id: str
+    kind: str
+    actor_identity: str
+    actor_name: str
+    payload: dict
+    created_at: UtcDatetime
+
+
+class ActivityListOut(BaseModel):
+    items: list[ActivityOut]
+
+
+class CollaborationStateOut(BaseModel):
+    active_poll: dict | None = None
+    active_checkin: dict | None = None
+
+
 class RecordingOut(BaseModel):
     id: str
     meeting_code: str
@@ -103,6 +195,11 @@ class RecordingOut(BaseModel):
     duration_sec: int | None
     size_bytes: int | None
     error: str | None
+    deleted_at: OptionalUtcDatetime
+    transcript: str | None
+    summary: str | None
+    ai_status: str
+    ai_error: str | None
     download_url: str | None = None
 
 
@@ -113,6 +210,37 @@ class RecordingCreate(BaseModel):
 class RecordingListOut(BaseModel):
     items: list[RecordingOut]
     next_cursor: str | None = None
+
+
+class SystemSettingOut(BaseModel):
+    allowed_file_extensions: list[str]
+    max_file_size_bytes: int
+    ai_provider: str
+    ai_base_url: str
+    api_key_configured: bool
+    ai_model: str
+    ai_transcription_model: str
+    ai_enabled: bool
+    transcription_enabled: bool
+    summary_enabled: bool
+
+
+class SystemSettingUpdate(BaseModel):
+    allowed_file_extensions: list[str] = Field(min_length=1, max_length=30)
+    max_file_size_bytes: int = Field(ge=1024, le=200 * 1024 * 1024)
+    ai_provider: str = Field(default="openai", max_length=32)
+    ai_base_url: str = Field(min_length=8, max_length=512)
+    api_key: str | None = Field(default=None, max_length=512)
+    ai_model: str = Field(min_length=1, max_length=128)
+    ai_transcription_model: str = Field(min_length=1, max_length=128)
+    ai_enabled: bool = False
+    transcription_enabled: bool = True
+    summary_enabled: bool = True
+
+
+class AITestOut(BaseModel):
+    ok: bool
+    detail: str
 
 
 class HealthCheckOut(BaseModel):
@@ -164,6 +292,54 @@ class ApiKeyCreatedOut(ApiKeyOut):
 
 class ApiKeyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128)
+
+
+UserRole = Literal["operator", "admin"]
+
+
+class UserOut(BaseModel):
+    id: str
+    username: str
+    display_name: str
+    role: UserRole
+    active: bool
+    must_change_password: bool
+    created_at: UtcDatetime
+    last_login_at: OptionalUtcDatetime
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=32)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class LoginResponse(BaseModel):
+    token: str
+    user: UserOut
+    expires_at: UtcDatetime
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=8, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    display_name: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=8, max_length=128)
+    role: UserRole = "operator"
+
+
+class UserPatch(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+    role: UserRole | None = None
+    active: bool | None = None
+
+
+class UserListOut(BaseModel):
+    items: list[UserOut]
 
 
 class TenantOut(BaseModel):

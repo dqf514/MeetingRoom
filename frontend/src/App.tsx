@@ -1,28 +1,83 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { AuthProvider } from './components/AuthProvider';
+import { ConsoleLayout } from './components/ConsoleLayout';
 import { PageTitleProvider } from './components/PageTitle';
+import { RequireAuth } from './components/RequireAuth';
+import { ThemeProvider } from './components/ThemeProvider';
 import { TopBar } from './components/TopBar';
-import GuidePage from './pages/GuidePage';
+import { Loading } from './components/ui';
 import HomePage from './pages/HomePage';
-import MeetingPage from './pages/MeetingPage';
-import RecordingsPage from './pages/RecordingsPage';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const GuidePage = lazy(() => import('./pages/GuidePage'));
+const JoinPage = lazy(() => import('./pages/JoinPage'));
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const MeetingPage = lazy(() => import('./pages/MeetingPage'));
+const MeetingHistoryPage = lazy(() => import('./pages/MeetingHistoryPage'));
+const MinutesPage = lazy(() => import('./pages/MinutesPage'));
+const RecordingDetailPage = lazy(() => import('./pages/RecordingDetailPage'));
+const RecordingsPage = lazy(() => import('./pages/RecordingsPage'));
+
+function RouteFocus() {
+  const { pathname, hash } = useLocation();
+  useEffect(() => {
+    if (!hash) {
+      document.getElementById('main-content')?.focus({ preventScroll: true });
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const target = document.getElementById(decodeURIComponent(hash.slice(1)));
+      if (!target) return;
+      target.scrollIntoView({ block: 'start' });
+      target.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pathname, hash]);
+  return null;
+}
+
+function Main() {
+  const { pathname } = useLocation();
+  const inMeeting = pathname.startsWith('/m/');
+  return (
+    <main id="main-content" tabIndex={-1} className={`min-h-0 flex-1 overflow-auto outline-none ${inMeeting ? 'pb-0' : 'pb-20 md:pb-0'}`}>
+      <Suspense fallback={<Loading label="正在加载页面…" />}>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/join" element={<JoinPage />} />
+          <Route element={<RequireAuth><ConsoleLayout /></RequireAuth>}>
+            <Route path="/console" element={<DashboardPage />} />
+            <Route path="/console/history" element={<MeetingHistoryPage />} />
+            <Route path="/recordings/:id" element={<RecordingDetailPage />} />
+            <Route path="/recordings" element={<RecordingsPage />} />
+            <Route path="/minutes" element={<MinutesPage />} />
+            <Route path="/guide" element={<GuidePage />} />
+          </Route>
+          <Route path="/m/:code" element={<MeetingPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+    </main>
+  );
+}
 
 export default function App() {
   return (
     <BrowserRouter>
+      <ThemeProvider>
       <PageTitleProvider>
+        <AuthProvider>
+        <RouteFocus />
         <div className="flex h-full min-h-0 flex-col bg-bg text-ink">
+          <a href="#main-content" className="skip-link">跳到主要内容</a>
           <TopBar />
-          <main className="min-h-0 flex-1 overflow-auto">
-            <Routes>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/m/:code" element={<MeetingPage />} />
-              <Route path="/recordings" element={<RecordingsPage />} />
-              <Route path="/guide" element={<GuidePage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </main>
+          <Main />
         </div>
+        </AuthProvider>
       </PageTitleProvider>
+      </ThemeProvider>
     </BrowserRouter>
   );
 }

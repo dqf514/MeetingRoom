@@ -8,28 +8,41 @@ import {
   Square,
   Users,
   Video,
+  Vote,
   VideoOff,
   Circle,
+  MessageSquare,
   RefreshCw,
+  WifiOff,
+  X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LiveKitRoom,
   ParticipantTile,
   RoomAudioRenderer,
+  useConnectionQualityIndicator,
+  useConnectionState,
   useLocalParticipant,
   useParticipants,
   useRoomContext,
   useTracks,
 } from '@livekit/components-react';
-import { Track } from 'livekit-client';
+import { ConnectionQuality, Track, VideoQuality, type Participant as LiveKitParticipant } from 'livekit-client';
 import { endMeeting, getMeeting, patchMeeting } from '../api/endpoints';
 import type { JoinResponse, Meeting } from '../api/types';
-import { Badge, Button, ConfirmDialog, ErrorText } from '../components/ui';
+import { Badge, Button, ConfirmDialog, CopyButton, ErrorText, Field, Modal, inputClass } from '../components/ui';
+import { useAuth } from '../components/AuthProvider';
 import { describeError } from '../lib/errors';
 import { formatDuration } from '../lib/format';
-import { resolveHostToken } from '../lib/storage';
+import { clearHostToken, resolveHostToken } from '../lib/storage';
+import { getMediaAccessIssue, MEETING_CONNECT_OPTIONS, MEETING_ROOM_OPTIONS, SCREEN_SHARE_PUBLISH_OPTIONS } from './mediaPolicy';
+import { HostTransferButton, HostTransferListener, MicrophoneInvitationListener, MicrophoneInviteButton, transferHostToParticipant } from './mediaPermissions';
+import { ChatPanel } from './ChatPanel';
+import { CollaborationPanel } from './CollaborationPanel';
+import { CollaborationPrompts } from './CollaborationPrompts';
 import { isRecordingLive, useRecording } from './useRecording';
+import { useUnreadActivity } from './useUnreadActivity';
 
 type Props = {
   code: string;
@@ -38,6 +51,8 @@ type Props = {
   onMeetingChange: (meeting: Meeting) => void;
   onLeave: () => void;
   onEnded: (reason: string) => void;
+  initialAudio: boolean;
+  initialVideo: boolean;
 };
 
 const LAYOUT_OPTIONS = [
@@ -65,38 +80,85 @@ function parseRole(metadata: string | undefined): string {
 
 /* ------------------------------------------------------------------ stage */
 
-function Stage() {
-  const tracks = useTracks([
-    Track.Source.Camera,
-    Track.Source.ScreenShare,
-    Track.Source.ScreenShareAudio,
-  ]);
+function AudioParticipantCard({ participant, compact = false }: { participant: LiveKitParticipant; compact?: boolean }) {
+  const name = participant.name || participant.identity;
+  return (
+    <div aria-label={`${name}，纯语音参会`} className={`flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-line bg-panel text-center ${compact ? 'aspect-video w-36 shrink-0 p-2 md:w-full' : 'min-h-40 p-4'}`}>
+      <span className={`flex items-center justify-center rounded-full bg-confirm/15 font-semibold text-link ${compact ? 'h-8 w-8 shrink-0 text-sm' : 'h-14 w-14 text-xl'}`}>{name.trim().slice(0, 1).toUpperCase() || '?'}</span>
+      <span className="mt-2 max-w-full truncate text-xs font-medium text-ink" title={name}>{name}</span>
+      <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-ink-faint">
+        {participant.isMicrophoneEnabled ? <Mic aria-hidden="true" className="h-3.5 w-3.5 text-success" /> : <MicOff aria-hidden="true" className="h-3.5 w-3.5 text-danger-soft" />}
+        {participant.isMicrophoneEnabled ? '麦克风已开启' : '已静音'}
+      </span>
+    </div>
+  );
+}
 
-  const screenShare = useMemo(
-    () => tracks.find((t) => t.source === Track.Source.ScreenShare && t.publication?.track),
-    [tracks],
+function ConnectionBadge() {
+  const state = useConnectionState();
+  const label = state === 'connected' ? '已连接' : state === 'connecting' ? '连接中' : state === 'reconnecting' ? '重连中' : '未连接';
+  const tone = state === 'connected' ? 'ok' : state === 'disconnected' ? 'danger' : 'warn';
+  return <span role="status"><Badge tone={tone}>{label}</Badge></span>;
+}
+
+function NetworkQualityBadge() {
+  const { localParticipant } = useLocalParticipant();
+  const { quality } = useConnectionQualityIndicator({ participant: localParticipant });
+  const weak = quality === ConnectionQuality.Poor || quality === ConnectionQuality.Lost;
+  const label = weak ? '弱网 · 音频优先' : quality === ConnectionQuality.Unknown ? '网络检测中' : '网络良好';
+  return <span role="status" title="弱网时自动降低视频码率，优先保障音频"><Badge tone={weak ? 'warn' : 'ok'}>{label}</Badge></span>;
+}
+
+function RecordingNotice({ active }: { active: boolean }) {
+  const previous = useRef<boolean | null>(null);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    if (previous.current === null) {
+      if (active) setMessage('本次会议正在录制，会议画面和声音将被记录。');
+    } else if (active !== previous.current) {
+      setMessage(active ? '主持人已开始录制，会议画面和声音将被记录。' : '本次会议录制已结束。');
+    }
+    previous.current = active;
+  }, [active]);
+
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(''), 6000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  if (!message) return null;
+  return (
+    <div role="status" aria-live="polite" className="fixed inset-x-4 top-4 z-40 mx-auto flex max-w-lg items-start gap-3 rounded-2xl border border-danger/35 bg-panel p-4 shadow-2xl">
+      <Circle aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 fill-danger text-danger" />
+      <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-ink">会议录制通知</p><p className="mt-1 text-sm leading-6 text-ink-dim">{message}</p></div>
+      <button type="button" aria-label="关闭录制通知" className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-dim hover:bg-panel-2 hover:text-ink" onClick={() => setMessage('')}><X aria-hidden="true" className="h-4 w-4" /></button>
+    </div>
   );
-  const cameras = useMemo(
-    () => tracks.filter((t) => t.source === Track.Source.Camera),
-    [tracks],
-  );
+}
+
+function Stage() {
+  const participants = useParticipants();
+  const tracks = useTracks([Track.Source.Camera, Track.Source.ScreenShare, Track.Source.ScreenShareAudio]);
+  const screenShare = useMemo(() => tracks.find((track) => track.source === Track.Source.ScreenShare && track.publication?.track), [tracks]);
+  const cameras = useMemo(() => tracks.filter((track) => track.source === Track.Source.Camera), [tracks]);
+  const audioOnly = useMemo(() => {
+    const cameraOwners = new Set(cameras.map((track) => track.participant.identity));
+    return participants.filter((participant) => !cameraOwners.has(participant.identity));
+  }, [cameras, participants]);
+  const visibleCount = cameras.length + audioOnly.length;
 
   if (screenShare) {
     return (
-      <div className="flex h-full min-h-0 gap-1 p-1">
-        <div className="min-h-0 min-w-0 flex-1 overflow-hidden rounded border border-line bg-panel">
-          <ParticipantTile trackRef={screenShare} className="h-full w-full" />
-        </div>
-        {cameras.length > 0 ? (
-          <div className="flex w-40 shrink-0 flex-col gap-1 overflow-y-auto xl:w-56">
-            {cameras.map((ref) => (
-              <div
-                key={`${ref.participant.identity}-${ref.source}`}
-                className="aspect-video shrink-0 overflow-hidden rounded border border-line bg-panel"
-              >
-                <ParticipantTile trackRef={ref} className="h-full w-full" />
-              </div>
+      <div className="flex h-full min-h-0 flex-col gap-2 p-2 md:flex-row">
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-line bg-panel"><ParticipantTile trackRef={screenShare} className="h-full w-full" /></div>
+        {visibleCount > 0 ? (
+          <div className="flex max-h-32 shrink-0 gap-2 overflow-x-auto md:max-h-none md:w-44 md:flex-col md:overflow-y-auto xl:w-56">
+            {cameras.map((reference) => (
+              <div key={`${reference.participant.identity}-${reference.source}`} className="aspect-video w-36 shrink-0 overflow-hidden rounded-xl border border-line bg-panel md:w-full"><ParticipantTile trackRef={reference} className="h-full w-full" /></div>
             ))}
+            {audioOnly.map((participant) => <AudioParticipantCard key={participant.identity} participant={participant} compact />)}
           </div>
         ) : null}
       </div>
@@ -104,23 +166,19 @@ function Stage() {
   }
 
   return (
-    <div
-      className="grid h-full min-h-0 gap-1 p-1"
-      style={{ gridTemplateColumns: gridColumns(cameras.length) }}
-    >
-      {cameras.length === 0 ? (
-        <div className="col-span-full flex items-center justify-center text-[11px] text-ink-faint">
-          暂无视频画面，点击下方按钮开启摄像头或共享屏幕
+    <div className="participant-grid grid h-full min-h-0 gap-2 overflow-auto p-2" data-count={visibleCount} style={{ gridTemplateColumns: gridColumns(visibleCount) }}>
+      {visibleCount === 0 ? (
+        <div className="col-span-full flex h-full min-h-48 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-line bg-panel/40 p-6 text-center text-sm text-ink-dim">
+          <VideoOff aria-hidden="true" className="h-8 w-8 shrink-0 text-ink-faint" />
+          <div><p className="font-medium text-ink">画面已准备就绪</p><p className="mt-1 text-xs">使用下方控制栏开启摄像头或共享屏幕</p></div>
         </div>
       ) : (
-        cameras.map((ref) => (
-          <div
-            key={`${ref.participant.identity}-${ref.source}`}
-            className="min-h-0 min-w-0 overflow-hidden rounded border border-line bg-panel"
-          >
-            <ParticipantTile trackRef={ref} className="h-full w-full" />
-          </div>
-        ))
+        <>
+          {cameras.map((reference) => (
+            <div key={`${reference.participant.identity}-${reference.source}`} className="min-h-0 min-w-0 overflow-hidden rounded-xl border border-line bg-panel"><ParticipantTile trackRef={reference} className="h-full w-full" /></div>
+          ))}
+          {audioOnly.map((participant) => <AudioParticipantCard key={participant.identity} participant={participant} />)}
+        </>
       )}
     </div>
   );
@@ -128,39 +186,36 @@ function Stage() {
 
 /* -------------------------------------------------------------- side panel */
 
-function ParticipantsPanel() {
+function ParticipantsPanel({ onClose, code, hostToken, isHost }: { onClose: () => void; code: string; hostToken: string; isHost: boolean }) {
   const participants = useParticipants();
+  const { localParticipant } = useLocalParticipant();
+  const actualIsHost = parseRole(localParticipant?.metadata) === 'host' || (!localParticipant?.metadata && isHost);
 
   return (
-    <aside className="flex w-52 shrink-0 flex-col border-l border-line bg-panel">
-      <header className="flex items-center gap-1 border-b border-line bg-panel-2 px-2 py-1">
-        <Users className="h-3 w-3 text-ink-dim" />
-        <span className="text-xs font-medium text-ink">参会者</span>
-        <span className="ml-auto text-[11px] text-ink-dim">{participants.length}</span>
+    <aside aria-label="参会者列表" className="absolute inset-y-0 right-0 z-20 flex w-[min(20rem,85vw)] shrink-0 flex-col border-l border-line bg-panel shadow-2xl md:static md:w-64 md:shadow-none">
+      <header className="flex h-14 items-center gap-2 border-b border-line bg-panel-2/60 px-4">
+        <Users aria-hidden="true" className="h-4 w-4 text-ink-dim" />
+        <span className="text-sm font-semibold text-ink">参会者</span>
+        <span className="rounded-full bg-panel px-2 py-0.5 text-xs text-ink-dim">{participants.length}</span>
+        <button type="button" aria-label="关闭参会者列表" className="ml-auto rounded-lg p-2 text-ink-dim hover:bg-panel hover:text-ink" onClick={onClose}>
+          <X aria-hidden="true" className="h-4 w-4" />
+        </button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {participants.map((p) => {
-          const role = parseRole(p.metadata);
+        {participants.map((participant) => {
+          const role = parseRole(participant.metadata);
           return (
-            <div
-              key={p.identity}
-              className="flex items-center gap-1.5 border-b border-line/60 px-2 py-1 text-[11px]"
-            >
-              <span className="min-w-0 flex-1 truncate text-ink" title={p.name || p.identity}>
-                {p.name || p.identity}
-              </span>
+            <div key={participant.identity} className="flex min-h-14 flex-wrap items-center gap-2 border-b border-line/60 px-4 py-3 text-sm">
+              <span className="min-w-0 flex-1 truncate text-ink" title={participant.name || participant.identity}>{participant.name || participant.identity}</span>
               {role === 'host' ? <Badge tone="info">主持</Badge> : null}
-              {p.isScreenShareEnabled ? <Badge tone="ok">共享</Badge> : null}
-              {p.isMicrophoneEnabled ? (
-                <Mic className="h-3 w-3 shrink-0 text-ink-dim" />
-              ) : (
-                <MicOff className="h-3 w-3 shrink-0 text-danger" />
-              )}
-              {p.isCameraEnabled ? (
-                <Video className="h-3 w-3 shrink-0 text-ink-dim" />
-              ) : (
-                <VideoOff className="h-3 w-3 shrink-0 text-ink-faint" />
-              )}
+              {participant.isScreenShareEnabled ? <Badge tone="ok">共享</Badge> : null}
+              <span title={participant.isMicrophoneEnabled ? '麦克风已开启' : '麦克风已静音'}>
+                {participant.isMicrophoneEnabled ? <Mic aria-label="麦克风已开启" className="h-4 w-4 shrink-0 text-ink-dim" /> : <MicOff aria-label="麦克风已静音" className="h-4 w-4 shrink-0 text-danger-soft" />}
+              </span>
+              <span title={participant.isCameraEnabled ? '摄像头已开启' : '摄像头已关闭'}>
+                {participant.isCameraEnabled ? <Video aria-label="摄像头已开启" className="h-4 w-4 shrink-0 text-ink-dim" /> : <VideoOff aria-label="摄像头已关闭" className="h-4 w-4 shrink-0 text-ink-faint" />}
+              </span>
+              {actualIsHost && role !== 'host' ? <div className="mt-1 flex w-full flex-wrap gap-2"><MicrophoneInviteButton code={code} hostToken={hostToken} identity={participant.identity} displayName={participant.name || participant.identity} /><HostTransferButton code={code} hostToken={hostToken} identity={participant.identity} displayName={participant.name || participant.identity} /></div> : null}
             </div>
           );
         })}
@@ -171,6 +226,11 @@ function ParticipantsPanel() {
 
 /* ------------------------------------------------------------ control bar */
 
+function UnreadBadge({ count }: { count: number }) {
+  if (count === 0) return null;
+  return <span key={count} aria-hidden="true" className="unread-badge absolute -right-1 -top-1 z-10 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-panel bg-danger px-1 text-[10px] font-bold leading-none text-white shadow-sm">{count > 99 ? '99+' : count}</span>;
+}
+
 function ControlBar({
   code,
   join,
@@ -179,9 +239,26 @@ function ControlBar({
   onLeave,
   onEnded,
   showPanel,
+  showChat,
+  showCollaboration,
+  chatUnread,
+  collaborationUnread,
   onTogglePanel,
-}: Props & { showPanel: boolean; onTogglePanel: () => void }) {
+  onToggleChat,
+  onToggleCollaboration,
+}: Omit<Props, 'initialAudio' | 'initialVideo'> & {
+  showPanel: boolean;
+  showChat: boolean;
+  showCollaboration: boolean;
+  chatUnread: number;
+  collaborationUnread: number;
+  onTogglePanel: () => void;
+  onToggleChat: () => void;
+  onToggleCollaboration: () => void;
+}) {
   const room = useRoomContext();
+  const mediaAccessIssue = getMediaAccessIssue();
+  const { token: accessCode } = useAuth();
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled, isScreenShareEnabled } =
     useLocalParticipant();
   const participants = useParticipants();
@@ -189,10 +266,29 @@ function ControlBar({
   const [error, setError] = useState('');
   const [layout, setLayout] = useState('grid');
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [confirmTransfer, setConfirmTransfer] = useState(false);
+  const [transferIdentity, setTransferIdentity] = useState('');
 
-  const isHost = join.participant.role === 'host';
-  const hostToken = resolveHostToken(code);
-  const recording = useRecording(code, hostToken, isHost);
+  const currentRole = parseRole(localParticipant?.metadata) || join.participant.role;
+  const isHost = currentRole === 'host';
+  const canEndMeeting = isHost || Boolean(accessCode);
+  const [hostToken, setHostToken] = useState(() => resolveHostToken(code));
+  const recording = useRecording(code, hostToken, isHost && Boolean(hostToken));
+  const handleHostToken = useCallback((token: string) => setHostToken(token), []);
+  useEffect(() => {
+    if (isHost) return;
+    clearHostToken(code);
+    setHostToken('');
+  }, [code, isHost]);
+  const { quality } = useConnectionQualityIndicator({ participant: localParticipant });
+
+  useEffect(() => {
+    const videoTrack = localParticipant?.getTrackPublication(Track.Source.Camera)?.videoTrack;
+    if (!videoTrack) return;
+    const weak = quality === ConnectionQuality.Poor || quality === ConnectionQuality.Lost;
+    videoTrack.setPublishingQuality(weak ? VideoQuality.LOW : VideoQuality.HIGH);
+  }, [localParticipant, quality, isCameraEnabled]);
 
   const toggleMic = useCallback(async () => {
     try {
@@ -212,14 +308,17 @@ function ControlBar({
 
   const toggleScreen = useCallback(async () => {
     try {
-      await localParticipant?.setScreenShareEnabled(!isScreenShareEnabled, { audio: true });
+      await localParticipant?.setScreenShareEnabled(!isScreenShareEnabled, { audio: true }, SCREEN_SHARE_PUBLISH_OPTIONS);
     } catch (err) {
       setError(describeError(err));
     }
   }, [localParticipant, isScreenShareEnabled]);
 
   const toggleLock = useCallback(async () => {
-    if (!meeting || !hostToken) return;
+    if (!meeting || !hostToken) {
+      setError('主持人凭据正在同步，请稍后重试');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -232,11 +331,34 @@ function ControlBar({
     }
   }, [code, hostToken, meeting, onMeetingChange]);
 
-  const handleEnd = useCallback(async () => {
+  const toggleScreenPermission = useCallback(async () => {
+    if (!meeting || !hostToken) {
+      setError('主持人凭据正在同步，请稍后重试');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
-      if (hostToken) await endMeeting(code, hostToken);
+      const enabled = !meeting.screen_share_enabled;
+      if (!enabled && isScreenShareEnabled) await localParticipant?.setScreenShareEnabled(false);
+      const updated = await patchMeeting(code, hostToken, { screen_share_enabled: enabled });
+      onMeetingChange(updated);
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [code, hostToken, meeting, onMeetingChange, isScreenShareEnabled, localParticipant]);
+
+  const handleEnd = useCallback(async () => {
+    if (!hostToken && !accessCode) {
+      setError('主持人凭据正在同步，暂时无法结束会议');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await endMeeting(code, hostToken, accessCode);
       setConfirmEnd(false);
       onEnded('主持人已结束会议');
     } catch (err) {
@@ -244,29 +366,60 @@ function ControlBar({
     } finally {
       setBusy(false);
     }
-  }, [code, hostToken, onEnded]);
+  }, [code, hostToken, accessCode, onEnded]);
 
   const leave = useCallback(async () => {
+    setBusy(true);
     try {
       await room.disconnect();
     } catch {
       // already disconnected
+    } finally {
+      setBusy(false);
     }
+    setConfirmLeave(false);
     onLeave();
   }, [room, onLeave]);
 
   const live = isRecordingLive(recording.recording);
+  const transferCandidates = participants.filter((participant) => participant.identity !== localParticipant?.identity);
+  const requestLeave = useCallback(() => {
+    if (isHost && transferCandidates.length > 0) {
+      setTransferIdentity(transferCandidates[0].identity);
+      setConfirmTransfer(true);
+    } else {
+      setConfirmLeave(true);
+    }
+  }, [isHost, transferCandidates]);
+  const transferAndLeave = useCallback(async () => {
+    if (!transferIdentity) return;
+    setBusy(true);
+    setError('');
+    try {
+      await transferHostToParticipant(room, code, hostToken, transferIdentity);
+      setConfirmTransfer(false);
+      await leave();
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [room, code, hostToken, transferIdentity, leave]);
 
   return (
     <footer className="flex flex-col border-t border-line bg-panel">
+      <HostTransferListener code={code} onHostToken={handleHostToken} />
+      <MicrophoneInvitationListener code={code} join={join} />
+      {mediaAccessIssue ? <div role="alert" className="border-b border-line px-3 py-2"><ErrorText>{mediaAccessIssue}</ErrorText></div> : null}
       {error || recording.error ? (
         <div className="flex items-center gap-2 border-b border-line px-2 py-1">
           <ErrorText>{error || recording.error}</ErrorText>
           <button
             type="button"
-            className="ml-auto text-[11px] text-ink-faint hover:text-ink cursor-pointer"
+            className="ml-auto min-h-8 cursor-pointer rounded-lg px-2 text-xs text-ink-dim hover:bg-panel-2 hover:text-ink"
             onClick={() => {
               setError('');
+              recording.clearError();
             }}
           >
             关闭
@@ -274,45 +427,56 @@ function ControlBar({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-1 px-2 py-1">
+      <div className="meeting-controls flex flex-nowrap items-center gap-2 overflow-x-auto px-3 py-2 md:flex-wrap md:overflow-visible">
         <Button
-          variant={isMicrophoneEnabled ? 'subtle' : 'danger'}
-          icon={isMicrophoneEnabled ? <Mic className="h-3 w-3" /> : <MicOff className="h-3 w-3" />}
+          variant="ghost"
+          className={`h-12 w-12 px-0 ${isMicrophoneEnabled ? 'text-ink' : 'text-danger-soft hover:bg-danger/10 hover:text-danger-soft'}`}
+          icon={isMicrophoneEnabled ? <Mic className="h-8 w-8 shrink-0" /> : <MicOff className="h-8 w-8 shrink-0" />}
           onClick={toggleMic}
-        >
-          {isMicrophoneEnabled ? '静音' : '取消静音'}
-        </Button>
+          disabled={Boolean(mediaAccessIssue)}
+          aria-label={isMicrophoneEnabled ? '静音' : '取消静音'}
+          aria-pressed={isMicrophoneEnabled}
+          title={mediaAccessIssue || (isMicrophoneEnabled ? '点击静音' : '点击开启麦克风')}
+        />
         <Button
-          variant={isCameraEnabled ? 'subtle' : 'danger'}
-          icon={isCameraEnabled ? <Video className="h-3 w-3" /> : <VideoOff className="h-3 w-3" />}
+          variant="ghost"
+          className={`h-12 w-12 px-0 ${isCameraEnabled ? 'text-ink' : 'text-danger-soft hover:bg-danger/10 hover:text-danger-soft'}`}
+          icon={isCameraEnabled ? <Video className="h-8 w-8 shrink-0" /> : <VideoOff className="h-8 w-8 shrink-0" />}
           onClick={toggleCam}
-        >
-          {isCameraEnabled ? '关闭摄像头' : '开启摄像头'}
-        </Button>
+          disabled={Boolean(mediaAccessIssue)}
+          aria-label={isCameraEnabled ? '关闭摄像头' : '开启摄像头'}
+          aria-pressed={isCameraEnabled}
+          title={mediaAccessIssue || (isCameraEnabled ? '点击关闭摄像头' : '点击开启摄像头')}
+        />
         <Button
-          variant={isScreenShareEnabled ? 'confirm' : 'subtle'}
-          icon={<MonitorUp className="h-3 w-3" />}
+          variant="ghost"
+          className={`h-12 w-12 px-0 ${isScreenShareEnabled ? 'text-link' : 'text-ink-dim'}`}
+          icon={<MonitorUp className="h-8 w-8 shrink-0" />}
           onClick={toggleScreen}
-        >
-          {isScreenShareEnabled ? '停止共享' : '共享屏幕'}
-        </Button>
+          disabled={Boolean(mediaAccessIssue) || !meeting?.screen_share_enabled}
+          aria-label={isScreenShareEnabled ? '停止共享' : '共享屏幕'}
+          title={mediaAccessIssue || (meeting?.screen_share_enabled ? '共享当前屏幕或窗口' : '主持人已关闭屏幕共享')}
+          aria-pressed={isScreenShareEnabled}
+        />
 
         {isHost ? (
           <>
             <span className="mx-1 h-4 w-px bg-line" />
             {live ? (
               <Button
-                variant="danger"
+                variant="ghost"
+                className="h-12 w-12 px-0 text-danger-soft hover:bg-danger/10 hover:text-danger-soft"
                 busy={recording.busy}
-                icon={<Square className="h-3 w-3" />}
+                disabled={!hostToken}
+                aria-label={`停止录制，已录制 ${formatDuration(recording.elapsed)}`}
+                title={hostToken ? `停止并保存录制 · ${formatDuration(recording.elapsed)}` : '正在同步主持人凭据'}
+                icon={<Square className="h-8 w-8 shrink-0 fill-current" />}
                 onClick={() => void recording.stop()}
-              >
-                停止录制 {formatDuration(recording.elapsed)}
-              </Button>
+              />
             ) : (
               <>
                 <select
-                  className="h-6 rounded border border-line bg-bg px-1 text-[11px] text-ink"
+                  className="h-10 rounded-xl border border-line bg-bg px-3 text-sm text-ink outline-none focus:border-focus"
                   value={layout}
                   onChange={(e) => setLayout(e.target.value)}
                   aria-label="录制布局"
@@ -324,48 +488,97 @@ function ControlBar({
                   ))}
                 </select>
                 <Button
-                  variant="go"
+                  variant="ghost"
+                  className="h-12 w-12 px-0 text-danger-soft hover:bg-danger/10 hover:text-danger-soft"
                   busy={recording.busy}
-                  icon={<Circle className="h-3 w-3" />}
+                  disabled={!hostToken}
+                  aria-label="开始录制"
+                  title={hostToken ? '开始会议录制' : '正在同步主持人凭据'}
+                  icon={<Circle className="h-8 w-8 shrink-0 fill-current" />}
                   onClick={() => void recording.start(layout)}
-                >
-                  开始录制
-                </Button>
+                />
               </>
             )}
             <Button
-              variant="subtle"
+              variant="ghost"
+              className="h-12 w-12 px-0"
               busy={busy}
-              icon={meeting?.locked ? <Lock className="h-3 w-3" /> : <LockOpen className="h-3 w-3" />}
+              disabled={!hostToken}
+              aria-label={meeting?.locked ? '解除锁定' : '锁定会议'}
+              title={hostToken ? meeting?.locked ? '解除会议锁定' : '锁定会议，禁止新成员加入' : '正在同步主持人凭据'}
+              icon={meeting?.locked ? <Lock className="h-8 w-8 shrink-0" /> : <LockOpen className="h-8 w-8 shrink-0" />}
               onClick={() => void toggleLock()}
-            >
-              {meeting?.locked ? '解除锁定' : '锁定会议'}
-            </Button>
-            <Button variant="danger" busy={busy} onClick={() => setConfirmEnd(true)}>
-              结束会议
-            </Button>
+              aria-pressed={Boolean(meeting?.locked)}
+            />
+            <Button variant="ghost" className="h-12 w-12 px-0" busy={busy} disabled={!hostToken} aria-label={meeting?.screen_share_enabled ? '禁止共享' : '允许共享'} title={hostToken ? meeting?.screen_share_enabled ? '禁止所有与会者共享屏幕' : '允许所有与会者共享屏幕' : '正在同步主持人凭据'} icon={<MonitorUp className="h-8 w-8 shrink-0" />} onClick={() => void toggleScreenPermission()} aria-pressed={Boolean(meeting?.screen_share_enabled)} />
           </>
         ) : null}
+        {canEndMeeting ? <Button variant="ghost" className="h-12 w-12 px-0 text-danger-soft hover:bg-danger/10 hover:text-danger-soft" busy={busy} disabled={!hostToken && !accessCode} aria-label="结束会议" title={hostToken || accessCode ? '结束本次会议' : '正在同步主持人凭据'} icon={<PhoneOff className="h-8 w-8 shrink-0" />} onClick={() => setConfirmEnd(true)} /> : null}
 
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-0 flex items-center gap-2 md:ml-auto">
           {live ? <Badge tone="danger">录制中 {formatDuration(recording.elapsed)}</Badge> : null}
+          <Button
+            variant={showCollaboration ? 'confirm' : 'subtle'}
+            icon={<Vote className="h-3 w-3" />}
+            onClick={onToggleCollaboration}
+            aria-pressed={showCollaboration}
+            aria-label={`${showCollaboration ? '关闭' : '打开'}投票与签到${collaborationUnread ? `，${collaborationUnread} 项未读活动` : ''}`}
+            title={collaborationUnread ? `${collaborationUnread} 项未读投票或签到` : '投票与签到'}
+            className="relative"
+          >协作<UnreadBadge count={collaborationUnread} /></Button>
+          <Button
+            variant={showChat ? 'confirm' : 'subtle'}
+            icon={<MessageSquare className="h-3 w-3" />}
+            onClick={onToggleChat}
+            aria-pressed={showChat}
+            aria-label={`${showChat ? '关闭' : '打开'}会议聊天${chatUnread ? `，${chatUnread} 条未读消息` : ''}`}
+            title={chatUnread ? `${chatUnread} 条未读消息` : '会议聊天'}
+            className="relative"
+          >聊天<UnreadBadge count={chatUnread} /></Button>
           <Button
             variant={showPanel ? 'confirm' : 'subtle'}
             icon={<Users className="h-3 w-3" />}
             onClick={onTogglePanel}
+            aria-pressed={showPanel}
+            aria-label={`${showPanel ? '关闭' : '打开'}参会者列表，当前 ${participants.length} 人`}
           >
             参会者 {participants.length}
           </Button>
           <Button
-            variant="danger"
-            icon={<PhoneOff className="h-3 w-3" />}
-            onClick={() => void leave()}
+            variant="subtle"
+            icon={<PhoneOff className="h-4 w-4" />}
+            onClick={requestLeave}
           >
             离开
           </Button>
         </div>
       </div>
 
+      <Modal
+        open={confirmTransfer}
+        title="离开前转让主持人"
+        onClose={() => { if (!busy) setConfirmTransfer(false); }}
+        footer={<><Button variant="subtle" disabled={busy} onClick={() => setConfirmTransfer(false)}>取消</Button><Button variant="confirm" busy={busy} disabled={!transferIdentity || !hostToken} onClick={() => void transferAndLeave()}>转让并离开</Button></>}
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-sm leading-6 text-ink-dim">会议仍将继续。请选择一位参会者接任主持人，新主持人会立即获得管理权限。</p>
+          <Field label="新主持人">
+            <select className={inputClass} value={transferIdentity} onChange={(event) => setTransferIdentity(event.target.value)}>
+              {transferCandidates.map((participant) => <option key={participant.identity} value={participant.identity}>{participant.name || participant.identity}</option>)}
+            </select>
+          </Field>
+        </div>
+      </Modal>
+      <ConfirmDialog
+        open={confirmLeave}
+        title="离开当前会议？"
+        message="只有你会离开，其他参会者不受影响。之后可以通过邀请链接重新加入。"
+        confirmText="离开会议"
+        variant="danger"
+        busy={busy}
+        onConfirm={() => void leave()}
+        onCancel={() => setConfirmLeave(false)}
+      />
       <ConfirmDialog
         open={confirmEnd}
         title="结束会议"
@@ -382,10 +595,24 @@ function ControlBar({
 
 /* ------------------------------------------------------------------- view */
 
-export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnded }: Props) {
+export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnded, initialAudio, initialVideo }: Props) {
+  const mediaAccessIssue = getMediaAccessIssue();
   const [showPanel, setShowPanel] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const [showCollaboration, setShowCollaboration] = useState(false);
   const [disconnected, setDisconnected] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const { chatUnread, collaborationUnread, collaborationState } = useUnreadActivity(
+    code,
+    join.token,
+    join.participant.identity,
+    showChat,
+    showCollaboration,
+  );
+  const unreadAnnouncement = [
+    chatUnread ? `${chatUnread} 条未读聊天消息` : '',
+    collaborationUnread ? `${collaborationUnread} 项未读投票或签到` : '',
+  ].filter(Boolean).join('，');
 
   const handleDisconnected = useCallback(async () => {
     let status = '';
@@ -414,10 +641,11 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
 
   if (disconnected) {
     return (
-      <div className="flex h-full items-center justify-center p-2">
-        <div className="flex w-full max-w-sm flex-col gap-2 rounded border border-line bg-panel p-3">
-          <div className="text-xs text-ink">{disconnected}</div>
-          <div className="flex items-center gap-1">
+      <div className="flex h-full items-center justify-center p-4">
+        <div role="alert" className="flex w-full max-w-md flex-col items-center gap-4 rounded-2xl border border-line bg-panel p-6 text-center shadow-panel">
+          <WifiOff aria-hidden="true" className="h-8 w-8 shrink-0 text-warn-ink" />
+          <div><h2 className="font-semibold text-ink">连接已中断</h2><p className="mt-1 text-sm text-ink-dim">{disconnected}，请检查网络后重试。</p></div>
+          <div className="flex flex-wrap justify-center gap-2">
             <Button
               variant="go"
               icon={<RefreshCw className="h-3 w-3" />}
@@ -443,16 +671,37 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
       token={join.token}
       serverUrl={join.ws_url}
       connect
-      audio={false}
-      video={false}
+      audio={!mediaAccessIssue && join.participant.role === 'host' && initialAudio}
+      video={!mediaAccessIssue && join.participant.role === 'host' && initialVideo}
+      options={MEETING_ROOM_OPTIONS}
+      connectOptions={MEETING_CONNECT_OPTIONS}
       onDisconnected={() => void handleDisconnected()}
       className="flex h-full min-h-0 flex-col bg-bg"
     >
-      <div className="flex min-h-0 flex-1">
-        <div className="min-h-0 min-w-0 flex-1">
-          <Stage />
+      <header className="flex min-h-14 shrink-0 items-center gap-3 border-b border-line/70 bg-panel/60 px-3 py-2 sm:px-4">
+        <div className="min-w-0">
+          <h1 className="truncate text-sm font-semibold text-ink">{meeting?.title || `会议 ${code}`}</h1>
+          <p className="mt-0.5 font-mono text-xs tracking-wider text-ink-faint">{code}</p>
         </div>
-        {showPanel ? <ParticipantsPanel /> : null}
+        <ConnectionBadge />
+        <div className="hidden sm:block"><NetworkQualityBadge /></div>
+        {meeting?.locked ? <Badge tone="warn">已锁定</Badge> : null}
+        {meeting?.recording_active ? <Badge tone="danger"><Circle aria-hidden="true" className="h-2 w-2 fill-current" />正在录制</Badge> : null}
+        {meeting ? <div className="ml-auto hidden sm:block"><CopyButton value={meeting.join_url} label="复制邀请链接" size="sm" /></div> : null}
+      </header>
+      <RecordingNotice active={Boolean(meeting?.recording_active)} />
+      <CollaborationPrompts code={code} join={join} poll={collaborationState.active_poll} checkin={collaborationState.active_checkin} suppressed={showCollaboration} />
+      <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{unreadAnnouncement}</span>
+      <div className="relative flex min-h-0 flex-1">
+        <div className="min-h-0 min-w-0 flex-1"><Stage /></div>
+        {showPanel || showChat || showCollaboration ? (
+          <>
+            <button type="button" tabIndex={-1} aria-label="关闭侧边面板" className="absolute inset-0 z-10 bg-black/50 md:hidden" onClick={() => { setShowPanel(false); setShowChat(false); setShowCollaboration(false); }} />
+            {showPanel ? <ParticipantsPanel onClose={() => setShowPanel(false)} code={code} hostToken={resolveHostToken(code)} isHost={join.participant.role === 'host'} /> : null}
+            {showChat ? <ChatPanel code={code} join={join} onClose={() => setShowChat(false)} /> : null}
+            {showCollaboration ? <CollaborationPanel code={code} join={join} isHost={join.participant.role === 'host'} hostToken={resolveHostToken(code)} onClose={() => setShowCollaboration(false)} /> : null}
+          </>
+        ) : null}
       </div>
       <ControlBar
         code={code}
@@ -462,7 +711,13 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
         onLeave={onLeave}
         onEnded={onEnded}
         showPanel={showPanel}
-        onTogglePanel={() => setShowPanel((v) => !v)}
+        showChat={showChat}
+        showCollaboration={showCollaboration}
+        chatUnread={chatUnread}
+        collaborationUnread={collaborationUnread}
+        onTogglePanel={() => { setShowChat(false); setShowCollaboration(false); setShowPanel((v) => !v); }}
+        onToggleChat={() => { setShowPanel(false); setShowCollaboration(false); setShowChat((v) => !v); }}
+        onToggleCollaboration={() => { setShowPanel(false); setShowChat(false); setShowCollaboration((v) => !v); }}
       />
       <RoomAudioRenderer />
     </LiveKitRoom>

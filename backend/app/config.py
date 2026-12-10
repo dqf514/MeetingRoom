@@ -17,14 +17,17 @@ class Settings(BaseSettings):
     version: str = "0.1.0"
 
     database_url: str = f"sqlite:///{(ROOT_DIR / 'backend' / 'data' / 'meetingroom.db').as_posix()}"
-    access_code: str = ""
     app_secret_key: str = ""
+    admin_username: str = "admin"
+    admin_password: str = ""
+    session_ttl_hours: int = 12
 
     tenant_slug: str = "default"
     tenant_name: str = "公司内部"
 
     web_base_url: str = "http://localhost:5173"
     cors_origins: str = "http://localhost:5173"
+    trusted_proxies: str = "127.0.0.1,::1"
 
     livekit_url: str = "http://127.0.0.1:7880"
     livekit_public_url: str = "ws://127.0.0.1:7880"
@@ -54,6 +57,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def trusted_proxy_list(self) -> list[str]:
+        return [proxy.strip() for proxy in self.trusted_proxies.split(",") if proxy.strip()]
 
 
 @lru_cache

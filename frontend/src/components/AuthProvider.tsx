@@ -1,0 +1,95 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { changePassword as changePasswordRequest, getCurrentUser, login as loginRequest, logout as logoutRequest } from '../api/endpoints';
+import type { LoginResponse, User } from '../api/types';
+import { clearAuthSession, getAuthSession, setAuthSession } from '../lib/storage';
+
+const SESSION_EXPIRED_EVENT = 'mc:session-expired';
+
+type AuthContextValue = {
+  user: User | null;
+  token: string;
+  loading: boolean;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+};
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState<LoginResponse | null>(() => getAuthSession());
+  const [loading, setLoading] = useState(() => Boolean(getAuthSession()));
+
+  useEffect(() => {
+    const current = getAuthSession();
+    if (!current) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    void getCurrentUser(current.token)
+      .then((user) => {
+        if (cancelled) return;
+        const next = { ...current, user };
+        setAuthSession(next);
+        setSession(next);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          clearAuthSession();
+          setSession(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    const expire = () => {
+      clearAuthSession();
+      setSession(null);
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, expire);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, expire);
+  }, []);
+
+  const login = useCallback(async (username: string, password: string) => {
+    const next = await loginRequest(username, password);
+    setAuthSession(next);
+    setSession(next);
+  }, []);
+
+  const logout = useCallback(async () => {
+    const current = session;
+    clearAuthSession();
+    setSession(null);
+    if (current) await logoutRequest(current.token).catch(() => undefined);
+  }, [session]);
+
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    if (!session) throw new Error('请先登录');
+    const user = await changePasswordRequest(session.token, currentPassword, newPassword);
+    const next = { ...session, user };
+    setAuthSession(next);
+    setSession(next);
+  }, [session]);
+
+  const value = useMemo<AuthContextValue>(() => ({
+    user: session?.user ?? null,
+    token: session?.token ?? '',
+    loading,
+    login,
+    logout,
+    changePassword,
+  }), [session, loading, login, logout, changePassword]);
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const value = useContext(AuthContext);
+  if (!value) throw new Error('useAuth 必须在 AuthProvider 内使用');
+  return value;
+}

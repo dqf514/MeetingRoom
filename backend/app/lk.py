@@ -31,6 +31,7 @@ def issue_token(
     role: str,
     tenant_id: str,
     meeting_code: str,
+    screen_share_enabled: bool = True,
 ) -> str:
     """Sign a participant token. Tenant and role are embedded both as participant
     attributes and as custom JWT claims so the media plane can enforce isolation
@@ -40,14 +41,15 @@ def issue_token(
     token.with_identity(identity).with_name(name)
     token.with_metadata(json.dumps({"tenant_id": tenant_id, "meeting_code": meeting_code, "role": role}, ensure_ascii=False))
     token.with_attributes({"tenant_id": tenant_id, "meeting_code": meeting_code, "role": role})
+    sources = PUBLISH_SOURCES if screen_share_enabled else ["camera", "microphone"]
     token.with_grants(
         lkapi.VideoGrants(
             room_join=True,
             room=room,
             can_publish=True,
             can_subscribe=True,
-            can_publish_data=True,
-            can_publish_sources=PUBLISH_SOURCES,
+            can_publish_data=role == "host",
+            can_publish_sources=sources,
             can_update_own_metadata=True,
             room_admin=role == "host",
         )
@@ -90,6 +92,58 @@ async def ensure_room(room_name: str, *, max_participants: int, metadata: dict) 
 async def end_room(room_name: str) -> None:
     async with _client() as client:
         await client.room.delete_room(lkapi.DeleteRoomRequest(room=room_name))
+
+
+async def allow_participant_microphone(room_name: str, identity: str, screen_share_enabled: bool) -> None:
+    sources = [lkapi.TrackSource.CAMERA, lkapi.TrackSource.MICROPHONE]
+    if screen_share_enabled:
+        sources.extend([lkapi.TrackSource.SCREEN_SHARE, lkapi.TrackSource.SCREEN_SHARE_AUDIO])
+    async with _client() as client:
+        await client.room.update_participant(
+            lkapi.UpdateParticipantRequest(
+                room=room_name,
+                identity=identity,
+                permission=lkapi.ParticipantPermission(
+                    can_publish=True,
+                    can_subscribe=True,
+                    can_publish_data=False,
+                    can_publish_sources=sources,
+                ),
+            )
+        )
+
+
+async def set_participant_role(room_name: str, identity: str, role: str, tenant_id: str, meeting_code: str, screen_share_enabled: bool) -> None:
+    sources = [lkapi.TrackSource.CAMERA, lkapi.TrackSource.MICROPHONE]
+    if screen_share_enabled:
+        sources.extend([lkapi.TrackSource.SCREEN_SHARE, lkapi.TrackSource.SCREEN_SHARE_AUDIO])
+    async with _client() as client:
+        await client.room.update_participant(
+            lkapi.UpdateParticipantRequest(
+                room=room_name,
+                identity=identity,
+                metadata=json.dumps({"tenant_id": tenant_id, "meeting_code": meeting_code, "role": role}, ensure_ascii=False),
+                attributes={"tenant_id": tenant_id, "meeting_code": meeting_code, "role": role},
+                permission=lkapi.ParticipantPermission(
+                    can_publish=True,
+                    can_subscribe=True,
+                    can_publish_data=True,
+                    can_publish_sources=sources,
+                ),
+            )
+        )
+
+
+async def notify_collaboration_changed(room_name: str) -> None:
+    async with _client() as client:
+        await client.room.send_data(
+            lkapi.SendDataRequest(
+                room=room_name,
+                data=json.dumps({"type": "collaboration_changed"}).encode(),
+                kind=lkapi.DataPacket.Kind.RELIABLE,
+                topic="meeting-collaboration",
+            )
+        )
 
 
 async def list_participants(room_name: str) -> list[lkapi.ParticipantInfo]:

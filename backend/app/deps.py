@@ -1,13 +1,14 @@
+import hashlib
 from dataclasses import dataclass
 
-import hmac
+import jwt
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .db import get_db
 from .errors import AppError
-from .models import ApiKey, IdempotencyRecord, Meeting, Recording, Tenant, utcnow
+from .models import ApiKey, AuthSession, IdempotencyRecord, Meeting, Recording, Tenant, User, utcnow
 from .security import (
     client_ip,
     decrypt,
@@ -27,6 +28,9 @@ class Auth:
     kind: str
     tenant_id: str
     api_key_id: str | None = None
+    user_id: str | None = None
+    session_id: str | None = None
+    role: str = "operator"
 
 
 def default_tenant(db: Session) -> Tenant:
@@ -38,6 +42,85 @@ def default_tenant(db: Session) -> Tenant:
         db.commit()
         db.refresh(tenant)
     return tenant
+
+
+def ensure_default_admin(db: Session) -> None:
+    if db.query(User).filter(User.role == "admin", User.active.is_(True)).first() is not None:
+        return
+    settings = get_settings()
+    password = settings.admin_password
+    if not password and settings.app_env.lower() in {"dev", "development", "test"}:
+        password = "admin123456"
+    if not password:
+        return
+    from .security import hash_secret
+
+    username = settings.admin_username.strip().lower()
+    user = db.query(User).filter(User.username == username).one_or_none()
+    if user is None:
+        user = User(
+            tenant_id=default_tenant(db).id,
+            username=username,
+            display_name="系统管理员",
+            password_hash=hash_secret(password),
+            role="admin",
+            active=True,
+            must_change_password=not bool(settings.admin_password),
+        )
+        db.add(user)
+    else:
+        user.role = "admin"
+        user.active = True
+        user.password_hash = hash_secret(password)
+    db.commit()
+
+
+def session_token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _bearer_token(request: Request) -> str:
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else ""
+
+
+async def _user_auth(request: Request, db: Session) -> Auth | None:
+    token = _bearer_token(request)
+    if not token:
+        return None
+    session = (
+        db.query(AuthSession)
+        .filter(AuthSession.token_hash == session_token_hash(token), AuthSession.expires_at > utcnow())
+        .one_or_none()
+    )
+    if session is None:
+        raise AppError("session_expired", "登录已失效，请重新登录", 401)
+    user = db.get(User, session.user_id)
+    if user is None or not user.active:
+        raise AppError("account_disabled", "账号已停用，请联系高级管理员", 403)
+    now = utcnow()
+    if (now - session.last_used_at).total_seconds() >= 60:
+        session.last_used_at = now
+        db.commit()
+    return Auth(kind="user", tenant_id=user.tenant_id, user_id=user.id, session_id=session.id, role=user.role)
+
+
+async def optional_user_auth(request: Request, db: Session = Depends(get_db)) -> Auth | None:
+    return await _user_auth(request, db)
+
+
+async def user_auth(request: Request, db: Session = Depends(get_db)) -> Auth:
+    auth = await _user_auth(request, db)
+    if auth is None:
+        raise AppError("login_required", "请先登录", 401)
+    return auth
+
+
+async def admin_auth(request: Request, db: Session = Depends(get_db)) -> Auth:
+    auth = await user_auth(request, db)
+    if auth.role != "admin":
+        raise AppError("admin_required", "该操作仅高级管理员可执行", 403)
+    return auth
 
 
 async def _api_key_auth(request: Request, db: Session) -> Auth | None:
@@ -67,32 +150,18 @@ async def _api_key_auth(request: Request, db: Session) -> Auth | None:
 
     api_key.last_used_at = utcnow()
     db.commit()
-    return Auth(kind="api_key", tenant_id=api_key.tenant_id, api_key_id=api_key.id)
-
-
-def _access_code_auth(request: Request, db: Session) -> Auth | None:
-    provided = request.headers.get("x-access-code")
-    if not provided:
-        return None
-    expected = get_settings().access_code
-    if not expected or not hmac.compare_digest(provided, expected):
-        raise AppError("invalid_access_code", "访问码错误", 401)
-    return Auth(kind="access_code", tenant_id=default_tenant(db).id)
+    return Auth(kind="api_key", tenant_id=api_key.tenant_id, api_key_id=api_key.id, role="integration")
 
 
 async def staff_auth(request: Request, db: Session = Depends(get_db)) -> Auth:
-    """Integration API key (HMAC) or the internal staff access code."""
-    auth = await _api_key_auth(request, db) or _access_code_auth(request, db)
+    auth = await _user_auth(request, db) or await _api_key_auth(request, db)
     if auth is None:
-        raise AppError("unauthorized", "需要 API Key 签名或访问码", 401)
+        raise AppError("login_required", "创建和管理会议需要登录，开放 API 需使用签名", 401)
     return auth
 
 
 async def _require_staff(request: Request, db: Session) -> Auth:
-    auth = await _api_key_auth(request, db) or _access_code_auth(request, db)
-    if auth is None:
-        raise AppError("unauthorized", "需要主持人令牌、访问码或 API Key 签名", 401)
-    return auth
+    return await staff_auth(request, db)
 
 
 async def api_key_auth(request: Request, db: Session = Depends(get_db)) -> Auth:
@@ -119,7 +188,6 @@ def _host_token_matches(meeting: Meeting, request: Request) -> bool:
 
 
 async def meeting_admin(code: str, request: Request, db: Session = Depends(get_db)) -> Meeting:
-    """Host token for this meeting, staff access code, or a signed API key."""
     meeting = load_meeting(db, code)
     if _host_token_matches(meeting, request):
         return meeting
@@ -129,8 +197,8 @@ async def meeting_admin(code: str, request: Request, db: Session = Depends(get_d
 
 async def recording_admin(recording_id: str, request: Request, db: Session = Depends(get_db)) -> Recording:
     recording = db.get(Recording, recording_id)
-    if recording is None:
-        raise AppError("recording_not_found", "录制不存在", 404)
+    if recording is None or recording.status == "deleted":
+        raise AppError("recording_not_found", "录制不存在或已从清单移除", 404)
     meeting = db.get(Meeting, recording.meeting_id)
     if meeting is None:
         raise AppError("recording_not_found", "录制所属会议不存在", 404)
@@ -139,16 +207,30 @@ async def recording_admin(recording_id: str, request: Request, db: Session = Dep
     return recording
 
 
+def participant_claims(token: str, meeting: Meeting) -> dict:
+    settings = get_settings()
+    try:
+        claims = jwt.decode(
+            token,
+            settings.livekit_api_secret,
+            algorithms=["HS256"],
+            issuer=settings.livekit_api_key,
+            options={"verify_aud": False},
+        )
+    except jwt.PyJWTError as exc:
+        raise AppError("unauthorized", "参会凭证已失效，请重新加入会议", 401) from exc
+    video = claims.get("video", {})
+    if not claims.get("sub") or video.get("room") != meeting.room_name or video.get("roomJoin") is not True:
+        raise AppError("forbidden", "参会凭证与会议不匹配", 403)
+    return claims
+
+
 def idempotency_lookup(db: Session, tenant_id: str, endpoint: str, key: str | None) -> IdempotencyRecord | None:
     if not key:
         return None
     return (
         db.query(IdempotencyRecord)
-        .filter(
-            IdempotencyRecord.tenant_id == tenant_id,
-            IdempotencyRecord.endpoint == endpoint,
-            IdempotencyRecord.key == key,
-        )
+        .filter(IdempotencyRecord.tenant_id == tenant_id, IdempotencyRecord.endpoint == endpoint, IdempotencyRecord.key == key)
         .one_or_none()
     )
 
@@ -156,15 +238,7 @@ def idempotency_lookup(db: Session, tenant_id: str, endpoint: str, key: str | No
 def idempotency_store(db: Session, tenant_id: str, endpoint: str, key: str | None, status: int, body: dict) -> None:
     if not key:
         return
-    db.add(
-        IdempotencyRecord(
-            tenant_id=tenant_id,
-            endpoint=endpoint,
-            key=key,
-            response_status=status,
-            response_body=body,
-        )
-    )
+    db.add(IdempotencyRecord(tenant_id=tenant_id, endpoint=endpoint, key=key, response_status=status, response_body=body))
     db.commit()
 
 

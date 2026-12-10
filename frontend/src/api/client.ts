@@ -21,12 +21,15 @@ export type RequestOptions = {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
   query?: Record<string, QueryValue>;
-  /** Internal staff access code (`X-Access-Code`). */
+  /** Authenticated user session token (`Authorization: Bearer`). */
   accessCode?: string | null;
   /** Per-meeting host token (`X-Host-Token`). */
   hostToken?: string | null;
+  participantToken?: string | null;
   /** Override the API base (used for the health fallback probe). */
   base?: string;
+  idempotencyKey?: string;
+  timeoutMs?: number;
   signal?: AbortSignal;
 };
 
@@ -45,7 +48,7 @@ function defaultMessage(status: number): string {
     case 400:
       return '请求参数有误';
     case 401:
-      return '未授权：访问码或主持人令牌无效';
+      return '登录已失效或凭证无效，请重新登录';
     case 403:
       return '无权限执行该操作';
     case 404:
@@ -106,29 +109,55 @@ async function readError(res: Response): Promise<ApiError> {
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, query, accessCode, hostToken, base, signal } = options;
+  const {
+    method = 'GET',
+    body,
+    query,
+    accessCode,
+    hostToken,
+    participantToken,
+    base,
+    idempotencyKey,
+    timeoutMs = 20000,
+    signal,
+  } = options;
   const url = `${base ?? API_BASE}${path}${buildQuery(query)}`;
 
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (accessCode) headers['X-Access-Code'] = accessCode;
+  if (accessCode) headers['Authorization'] = `Bearer ${accessCode}`;
   if (hostToken) headers['X-Host-Token'] = hostToken;
+  if (participantToken) headers['X-Participant-Token'] = participantToken;
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
 
+  const controller = signal ? null : new AbortController();
+  const timeout = controller ? globalThis.setTimeout(() => controller.abort(), timeoutMs) : undefined;
   let res: Response;
   try {
     res = await fetch(url, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
+      signal: signal ?? controller?.signal,
       credentials: 'same-origin',
     });
   } catch (err) {
+    if (controller?.signal.aborted) {
+      throw new ApiError('request_timeout', '请求超时，请检查网络后重试', 0);
+    }
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
     throw new ApiError('network_error', '网络异常，无法连接服务器', 0);
+  } finally {
+    if (timeout !== undefined) globalThis.clearTimeout(timeout);
   }
 
-  if (!res.ok) throw await readError(res);
+  if (!res.ok) {
+    const error = await readError(res);
+    if (error.code === 'session_expired' || error.code === 'account_disabled') {
+      globalThis.dispatchEvent(new CustomEvent('mc:session-expired'));
+    }
+    throw error;
+  }
 
   if (res.status === 204) return undefined as T;
   const text = await res.text();

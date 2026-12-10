@@ -2,10 +2,11 @@ import secrets
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query, Response
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import Auth, default_tenant, staff_auth
+from ..deps import Auth, admin_auth, default_tenant, staff_auth
 from ..errors import AppError
 from ..models import ApiKey, Meeting, ParticipantSession, Recording, Tenant, utcnow
 from ..schemas import (
@@ -29,7 +30,7 @@ async def get_tenant(auth: Auth = Depends(staff_auth), db: Session = Depends(get
 
 
 @router.get("/api-keys", response_model=ApiKeyListOut)
-async def list_api_keys(auth: Auth = Depends(staff_auth), db: Session = Depends(get_db)):
+async def list_api_keys(auth: Auth = Depends(admin_auth), db: Session = Depends(get_db)):
     items = (
         db.query(ApiKey)
         .filter(ApiKey.tenant_id == auth.tenant_id, ApiKey.revoked_at.is_(None))
@@ -53,7 +54,7 @@ async def list_api_keys(auth: Auth = Depends(staff_auth), db: Session = Depends(
 @router.post("/api-keys", response_model=ApiKeyCreatedOut, status_code=201)
 async def create_api_key(
     payload: ApiKeyCreate,
-    auth: Auth = Depends(staff_auth),
+    auth: Auth = Depends(admin_auth),
     db: Session = Depends(get_db),
 ):
     key = "mrk_" + secrets.token_urlsafe(16)
@@ -79,7 +80,7 @@ async def create_api_key(
 @router.delete("/api-keys/{api_key_id}", status_code=204)
 async def revoke_api_key(
     api_key_id: str,
-    auth: Auth = Depends(staff_auth),
+    auth: Auth = Depends(admin_auth),
     db: Session = Depends(get_db),
 ):
     api_key = (
@@ -104,6 +105,8 @@ async def get_usage(
     today = utcnow().date()
     start = from_date or (today - timedelta(days=30))
     end = to_date or today
+    if start > end:
+        raise AppError("invalid_date_range", "开始日期不能晚于结束日期", 422)
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end + timedelta(days=1), datetime.min.time())
 
@@ -111,8 +114,8 @@ async def get_usage(
         db.query(ParticipantSession)
         .filter(
             ParticipantSession.tenant_id == auth.tenant_id,
-            ParticipantSession.joined_at >= start_dt,
             ParticipantSession.joined_at < end_dt,
+            or_(ParticipantSession.left_at.is_(None), ParticipantSession.left_at > start_dt),
         )
         .all()
     )
@@ -139,12 +142,18 @@ async def get_usage(
     per_day: dict[str, dict] = {}
     participant_minutes = 0.0
     for session in sessions:
-        end_time = session.left_at or now
-        minutes = max(0.0, (end_time - session.joined_at).total_seconds() / 60)
-        participant_minutes += minutes
-        key = session.joined_at.date().isoformat()
-        per_day.setdefault(key, {"participant_minutes": 0.0, "recording_seconds": 0})
-        per_day[key]["participant_minutes"] += minutes
+        segment_start = max(session.joined_at, start_dt)
+        segment_end = min(session.left_at or now, end_dt)
+        current = segment_start
+        while current < segment_end:
+            day_end = datetime.combine(current.date() + timedelta(days=1), datetime.min.time())
+            chunk_end = min(segment_end, day_end)
+            minutes = (chunk_end - current).total_seconds() / 60
+            participant_minutes += minutes
+            key = current.date().isoformat()
+            per_day.setdefault(key, {"participant_minutes": 0.0, "recording_seconds": 0})
+            per_day[key]["participant_minutes"] += minutes
+            current = chunk_end
 
     recording_seconds = 0
     storage_bytes = 0

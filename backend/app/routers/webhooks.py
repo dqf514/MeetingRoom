@@ -4,8 +4,9 @@ from sqlalchemy.orm import Session
 import secrets
 
 from .. import lk
+from ..ai_service import schedule_recording_ai
 from ..db import get_db
-from ..deps import Auth, staff_auth
+from ..deps import Auth, admin_auth
 from ..errors import AppError
 from ..events import EVENTS, emit
 from ..models import (
@@ -59,15 +60,12 @@ def _handle_livekit_event(db: Session, event) -> None:
     elif name == "room_finished":
         if meeting.status != "ended":
             now = utcnow()
-            meeting.status = "ended"
-            meeting.ended_at = now
             for session in (
                 db.query(ParticipantSession)
                 .filter(ParticipantSession.meeting_id == meeting.id, ParticipantSession.left_at.is_(None))
                 .all()
             ):
                 session.left_at = now
-            emit(db, meeting.tenant_id, "meeting.ended", _meeting_event_data(meeting))
     elif name in {"participant_joined", "participant_left"}:
         participant = event.participant
         if participant is None or not participant.identity.startswith("u_"):
@@ -164,6 +162,8 @@ def _handle_livekit_event(db: Session, event) -> None:
                 },
             )
     db.commit()
+    if name == "egress_ended" and recording.status == "completed":
+        schedule_recording_ai(recording.id)
 
 
 @router.post("/livekit", include_in_schema=False)
@@ -178,7 +178,7 @@ async def livekit_webhook(request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("", response_model=WebhookListOut)
-async def list_subscriptions(auth: Auth = Depends(staff_auth), db: Session = Depends(get_db)):
+async def list_subscriptions(auth: Auth = Depends(admin_auth), db: Session = Depends(get_db)):
     items = (
         db.query(WebhookSubscription)
         .filter(WebhookSubscription.tenant_id == auth.tenant_id)
@@ -202,7 +202,7 @@ async def list_subscriptions(auth: Auth = Depends(staff_auth), db: Session = Dep
 @router.post("", response_model=WebhookSubscriptionOut, status_code=201)
 async def create_subscription(
     payload: WebhookCreate,
-    auth: Auth = Depends(staff_auth),
+    auth: Auth = Depends(admin_auth),
     db: Session = Depends(get_db),
 ):
     if not payload.url.startswith(("http://", "https://")):
@@ -234,7 +234,7 @@ async def create_subscription(
 @router.delete("/{subscription_id}", status_code=204)
 async def delete_subscription(
     subscription_id: str,
-    auth: Auth = Depends(staff_auth),
+    auth: Auth = Depends(admin_auth),
     db: Session = Depends(get_db),
 ):
     subscription = (

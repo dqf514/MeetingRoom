@@ -1,42 +1,35 @@
-import { Check, Copy, Loader2, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Check, CircleAlert, Copy, Eye, EyeOff, Loader2, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
 
-/* ------------------------------------------------------------------ tokens */
-
-export const panelClass = 'bg-panel border border-line rounded';
+export const panelClass = 'rounded-2xl border border-line bg-panel shadow-panel';
 export const inputClass =
-  'w-full h-7 px-2 text-xs bg-bg border border-line rounded text-ink placeholder:text-ink-faint ' +
-  'focus:outline-none focus:border-confirm disabled:opacity-50';
-export const labelClass = 'text-[11px] text-ink-dim leading-none';
-export const tableClass = 'w-full border-collapse text-xs';
+  'h-11 w-full rounded-xl border border-line bg-bg px-3.5 text-sm text-ink shadow-sm outline-none transition ' +
+  'placeholder:text-ink-faint hover:border-ink-faint/70 focus:border-focus focus:ring-2 focus:ring-focus/20 disabled:opacity-50';
+export const labelClass = 'text-sm font-medium leading-5 text-ink-dim';
+export const tableClass = 'w-full border-collapse text-sm';
 export const thClass =
-  'text-left font-medium text-ink-dim px-2 py-1 border-b border-line whitespace-nowrap bg-panel-2';
-export const tdClass = 'px-2 py-1 border-b border-line/60 align-middle whitespace-nowrap';
-
-/* ------------------------------------------------------------------ button */
+  'whitespace-nowrap border-b border-line bg-panel-2/70 px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-dim';
+export const tdClass = 'whitespace-nowrap border-b border-line/60 px-4 py-3.5 align-middle';
 
 export type ButtonVariant = 'go' | 'danger' | 'confirm' | 'warn' | 'subtle' | 'ghost';
 export type ButtonSize = 'xs' | 'sm' | 'md';
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  // green: start / go / enable
-  go: 'bg-go hover:bg-go-hover text-white border-transparent',
-  // red: stop / danger / leave / delete
-  danger: 'bg-danger hover:bg-danger-hover text-white border-transparent',
-  // blue: neutral confirmation only (save / create)
-  confirm: 'bg-confirm hover:bg-confirm-hover text-white border-transparent',
-  warn: 'bg-warn hover:brightness-110 text-black border-transparent',
-  subtle: 'bg-panel-2 hover:bg-line text-ink border-line',
-  ghost: 'bg-transparent hover:bg-panel-2 text-ink-dim hover:text-ink border-transparent',
+  go: 'border-transparent bg-go text-white shadow-sm hover:bg-go-hover active:bg-go-hover',
+  danger: 'border-transparent bg-danger text-white shadow-sm hover:bg-danger-hover active:bg-danger-hover',
+  confirm: 'border-transparent bg-confirm text-white shadow-sm hover:bg-confirm-hover active:bg-confirm-hover',
+  warn: 'border-transparent bg-warn text-black shadow-sm hover:brightness-110',
+  subtle: 'border-line bg-panel-2 text-ink shadow-sm hover:border-ink-faint/70 hover:bg-line/70',
+  ghost: 'border-transparent bg-transparent text-ink-dim hover:bg-panel-2 hover:text-ink',
 };
 
 const SIZES: Record<ButtonSize, string> = {
-  xs: 'h-5 px-1.5 text-[11px] gap-1',
-  sm: 'h-6 px-2 text-xs gap-1',
-  md: 'h-7 px-2.5 text-xs gap-1.5',
+  xs: 'h-8 gap-1.5 px-2.5 text-xs',
+  sm: 'h-10 gap-2 px-3.5 text-sm',
+  md: 'h-11 gap-2 px-4 text-sm',
 };
 
-export type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
+export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
   busy?: boolean;
@@ -58,38 +51,33 @@ export function Button({
     <button
       type={type}
       disabled={disabled || busy}
-      className={`inline-flex items-center justify-center rounded border font-medium whitespace-nowrap transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${VARIANTS[variant]} ${SIZES[size]} ${className}`}
+      aria-busy={busy || undefined}
+      className={`ui-button inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl border font-semibold outline-none transition duration-200 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:cursor-not-allowed disabled:opacity-50 ${VARIANTS[variant]} ${SIZES[size]} ${className}`}
       {...rest}
     >
-      {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : icon}
+      {busy ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : icon}
       {children}
     </button>
   );
 }
 
-/* ------------------------------------------------------------------- badge */
-
 export type BadgeTone = 'ok' | 'warn' | 'danger' | 'info' | 'muted';
 
 const TONES: Record<BadgeTone, string> = {
-  ok: 'bg-go/15 text-go border-go/40',
-  warn: 'bg-warn/15 text-warn border-warn/40',
-  danger: 'bg-danger/15 text-danger border-danger/40',
-  info: 'bg-confirm/15 text-confirm border-confirm/40',
-  muted: 'bg-panel-2 text-ink-dim border-line',
+  ok: 'border-go/35 bg-go/15 text-success',
+  warn: 'border-warn/35 bg-warn/15 text-warn-ink',
+  danger: 'border-danger/40 bg-danger/15 text-danger-soft',
+  info: 'border-link/35 bg-link/10 text-link',
+  muted: 'border-line bg-panel-2 text-ink-dim',
 };
 
 export function Badge({ tone = 'muted', children }: { tone?: BadgeTone; children: ReactNode }) {
   return (
-    <span
-      className={`inline-flex items-center rounded border px-1 py-0.5 text-[11px] leading-none whitespace-nowrap ${TONES[tone]}`}
-    >
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium leading-none ${TONES[tone]}`}>
       {children}
     </span>
   );
 }
-
-/* ------------------------------------------------------------------- field */
 
 export function Field({
   label,
@@ -103,43 +91,65 @@ export function Field({
   className?: string;
 }) {
   return (
-    <label className={`flex flex-col gap-1 ${className}`}>
-      <span className="flex items-center justify-between gap-2">
+    <label className={`flex flex-col gap-2 ${className}`}>
+      <span className="flex min-h-5 items-center justify-between gap-2">
         <span className={labelClass}>{label}</span>
-        {hint ? <span className="text-[11px] text-ink-faint">{hint}</span> : null}
+        {hint ? <span className="text-xs text-ink-faint">{hint}</span> : null}
       </span>
       {children}
     </label>
   );
 }
 
+export function PasswordInput({ className = '', ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <span className="relative block">
+      <input {...props} type={visible ? 'text' : 'password'} className={`${inputClass} pr-12 ${className}`} />
+      <button
+        type="button"
+        aria-label={visible ? '隐藏内容' : '显示内容'}
+        aria-pressed={visible}
+        title={visible ? '隐藏内容' : '显示内容'}
+        className="absolute right-1 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-ink-dim outline-none transition hover:bg-panel-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
+        onClick={() => setVisible((current) => !current)}
+      >
+        {visible ? <EyeOff aria-hidden="true" className="h-4 w-4" /> : <Eye aria-hidden="true" className="h-4 w-4" />}
+      </button>
+    </span>
+  );
+}
+
 export function Panel({
   title,
+  description,
   actions,
   children,
   className = '',
-  bodyClassName = 'p-2',
+  bodyClassName = 'p-4 sm:p-5',
 }: {
   title?: ReactNode;
+  description?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
   bodyClassName?: string;
 }) {
   return (
-    <section className={`${panelClass} flex flex-col min-h-0 ${className}`}>
+    <section className={`${panelClass} flex min-h-0 flex-col ${className}`}>
       {title ? (
-        <header className="flex items-center gap-2 px-2 py-1 border-b border-line bg-panel-2 rounded-t">
-          <h2 className="text-xs font-medium text-ink">{title}</h2>
-          {actions ? <div className="ml-auto flex items-center gap-1">{actions}</div> : null}
+        <header className="flex min-h-16 flex-wrap items-center gap-3 rounded-t-2xl border-b border-line bg-panel-2/35 px-4 py-3 sm:px-5">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold tracking-tight text-ink">{title}</h2>
+            {description ? <p className="mt-0.5 text-xs text-ink-dim">{description}</p> : null}
+          </div>
+          {actions ? <div className="ml-auto flex items-center gap-2">{actions}</div> : null}
         </header>
       ) : null}
       <div className={`min-h-0 ${bodyClassName}`}>{children}</div>
     </section>
   );
 }
-
-/* -------------------------------------------------------------------- copy */
 
 async function copyToClipboard(value: string): Promise<boolean> {
   try {
@@ -148,21 +158,21 @@ async function copyToClipboard(value: string): Promise<boolean> {
       return true;
     }
   } catch {
-    // fall through to the legacy path
+    // Use the legacy path when Clipboard API permission is unavailable.
   }
+  const area = document.createElement('textarea');
   try {
-    const area = document.createElement('textarea');
     area.value = value;
     area.setAttribute('readonly', 'true');
     area.style.position = 'fixed';
     area.style.opacity = '0';
     document.body.appendChild(area);
     area.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(area);
-    return ok;
+    return document.execCommand('copy');
   } catch {
     return false;
+  } finally {
+    area.remove();
   }
 }
 
@@ -179,32 +189,31 @@ export function CopyButton({
   variant?: ButtonVariant;
   size?: ButtonSize;
 }) {
-  const [done, setDone] = useState(false);
+  const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
   const timer = useRef<number | undefined>(undefined);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
+  const text = state === 'done' ? '已复制' : state === 'failed' ? '复制失败' : (label ?? '复制');
   return (
     <Button
       variant={variant}
       size={size}
       className={className}
       title={`复制：${value}`}
-      icon={done ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+      icon={state === 'done' ? <Check aria-hidden="true" className="h-4 w-4" /> : <Copy aria-hidden="true" className="h-4 w-4" />}
       onClick={async () => {
         const ok = await copyToClipboard(value);
-        if (!ok) return;
-        setDone(true);
+        setState(ok ? 'done' : 'failed');
         window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => setDone(false), 1400);
+        timer.current = window.setTimeout(() => setState('idle'), 1800);
       }}
     >
-      {done ? '已复制' : (label ?? '复制')}
+      <span aria-live="polite">{text}</span>
     </Button>
   );
 }
 
-/** Read-only value with a one-click copy button. */
 export function CopyField({
   label,
   value,
@@ -217,12 +226,10 @@ export function CopyField({
   className?: string;
 }) {
   return (
-    <div className={`flex items-center gap-1.5 ${className}`}>
-      {label ? <span className={labelClass}>{label}</span> : null}
+    <div className={`flex items-center gap-2 ${className}`}>
+      {label ? <span className="shrink-0 text-xs text-ink-dim">{label}</span> : null}
       <span
-        className={`min-w-0 flex-1 truncate rounded border border-line bg-bg px-2 h-6 leading-6 text-xs text-ink ${
-          mono ? 'font-mono tracking-wider' : ''
-        }`}
+        className={`h-9 min-w-0 flex-1 truncate rounded-lg border border-line bg-bg px-3 text-sm leading-9 text-ink ${mono ? 'font-mono tracking-wider' : ''}`}
         title={value}
       >
         {value}
@@ -232,7 +239,7 @@ export function CopyField({
   );
 }
 
-/* ------------------------------------------------------------------- modal */
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function Modal({
   open,
@@ -240,7 +247,8 @@ export function Modal({
   onClose,
   children,
   footer,
-  width = 'max-w-md',
+  width = 'max-w-lg',
+  bodyClassName = 'p-5 text-sm leading-relaxed text-ink-dim',
 }: {
   open: boolean;
   title: string;
@@ -248,42 +256,87 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   width?: string;
+  bodyClassName?: string;
 }) {
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const frame = window.requestAnimationFrame(() => {
+      const dialog = dialogRef.current;
+      const preferred = dialog?.querySelector<HTMLElement>('[data-autofocus]');
+      const first = dialog?.querySelector<HTMLElement>(FOCUSABLE);
+      (preferred ?? first ?? dialog)?.focus();
+    });
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) return;
+      const items = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (element) => element.getClientRects().length > 0,
+      );
+      if (items.length === 0) {
+        event.preventDefault();
+        dialogRef.current.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus();
+    };
+  }, [open]);
 
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className={`w-full ${width} rounded border border-line bg-panel shadow-xl`}>
-        <header className="flex items-center gap-2 border-b border-line px-2 py-1">
-          <h3 className="text-xs font-medium text-ink">{title}</h3>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={`modal-enter max-h-[calc(100dvh-2rem)] w-full overflow-auto rounded-2xl border border-line bg-panel shadow-2xl outline-none ${width}`}
+      >
+        <header className="flex items-center gap-3 border-b border-line px-5 py-4">
+          <h2 id={titleId} className="text-lg font-semibold text-ink">{title}</h2>
           <button
             type="button"
             onClick={onClose}
-            className="ml-auto text-ink-dim hover:text-ink cursor-pointer"
-            aria-label="关闭"
+            className="ml-auto inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-ink-dim outline-none transition hover:bg-panel-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
+            aria-label="关闭弹窗"
           >
-            <X className="h-3.5 w-3.5" />
+            <X aria-hidden="true" className="h-5 w-5" />
           </button>
         </header>
-        <div className="p-2 text-xs text-ink-dim">{children}</div>
-        {footer ? (
-          <footer className="flex items-center justify-end gap-1 border-t border-line px-2 py-1.5">
-            {footer}
-          </footer>
-        ) : null}
+        <div className={bodyClassName}>{children}</div>
+        {footer ? <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-4">{footer}</footer> : null}
       </div>
     </div>
   );
@@ -314,38 +367,37 @@ export function ConfirmDialog({
     <Modal
       open={open}
       title={title}
-      onClose={onCancel}
+      onClose={() => { if (!busy) onCancel(); }}
       footer={
         <>
-          <Button variant="subtle" onClick={onCancel} disabled={busy}>
-            {cancelText}
-          </Button>
-          <Button variant={variant} onClick={onConfirm} busy={busy}>
-            {confirmText}
-          </Button>
+          <Button variant="subtle" onClick={onCancel} disabled={busy}>{cancelText}</Button>
+          <Button variant={variant} onClick={onConfirm} busy={busy} data-autofocus>{confirmText}</Button>
         </>
       }
     >
-      <div className="leading-relaxed text-ink">{message}</div>
+      <div className="text-ink">{message}</div>
     </Modal>
   );
 }
 
-/* ------------------------------------------------------------------ states */
-
 export function ErrorText({ children }: { children: ReactNode }) {
   if (!children) return null;
-  return <p className="text-[11px] leading-snug text-danger">{children}</p>;
+  return (
+    <p role="alert" className="flex items-start gap-2 rounded-xl border border-danger/25 bg-danger/10 px-3 py-2.5 text-sm leading-snug text-danger-soft">
+      <CircleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+      <span>{children}</span>
+    </p>
+  );
 }
 
 export function EmptyHint({ children }: { children: ReactNode }) {
-  return <div className="px-2 py-3 text-center text-[11px] text-ink-faint">{children}</div>;
+  return <div className="px-4 py-8 text-center text-sm text-ink-dim">{children}</div>;
 }
 
 export function Loading({ label = '加载中…' }: { label?: string }) {
   return (
-    <div className="flex items-center justify-center gap-1.5 px-2 py-3 text-[11px] text-ink-dim">
-      <Loader2 className="h-3 w-3 animate-spin" />
+    <div role="status" className="flex items-center justify-center gap-2 px-4 py-8 text-sm text-ink-dim">
+      <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
       {label}
     </div>
   );
