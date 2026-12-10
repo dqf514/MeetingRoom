@@ -75,7 +75,7 @@ export function UserManagement({ token, currentUser }: { token: string; currentU
       description="会议管理员可创建和管理会议；高级管理员还可管理用户与系统设置"
       actions={<Button variant="ghost" size="xs" icon={<RefreshCw aria-hidden="true" className="h-4 w-4" />} busy={loading} onClick={() => void load()}>刷新</Button>}
     >
-      <form className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_180px_auto]" onSubmit={submit}>
+      <form className="grid items-end gap-3 rounded-xl bg-panel-2/35 p-4 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_180px_auto]" onSubmit={submit}>
         <Field label="用户名"><input className={inputClass} value={username} minLength={3} maxLength={32} pattern="[A-Za-z0-9_.\-]+" autoComplete="off" placeholder="字母、数字或 _ . -" onChange={(event) => setUsername(event.target.value)} /></Field>
         <Field label="显示姓名"><input className={inputClass} value={displayName} maxLength={100} autoComplete="off" placeholder="用户显示名称" onChange={(event) => setDisplayName(event.target.value)} /></Field>
         <Field label="初始密码" hint="至少 8 位"><PasswordInput value={password} minLength={8} maxLength={128} autoComplete="new-password" onChange={(event) => setPassword(event.target.value)} /></Field>
@@ -90,8 +90,8 @@ export function UserManagement({ token, currentUser }: { token: string; currentU
             <tbody>{items.map((item) => {
               const self = item.id === currentUser.id;
               const busy = busyId === item.id;
-              return <tr key={item.id}>
-                <td className={tdClass}><div className="flex items-center gap-2"><UserRound aria-hidden="true" className="h-4 w-4 text-ink-faint" /><div><p className="font-medium text-ink">{item.display_name}{self ? <span className="ml-2 text-xs text-ink-faint">（当前账号）</span> : null}</p><p className="mt-0.5 text-xs text-ink-dim">@{item.username}</p></div></div></td>
+              return <tr key={item.id} className="transition-colors hover:bg-panel-2/35">
+                <td className={tdClass}><div className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-confirm/10 text-link"><UserRound aria-hidden="true" className="h-4 w-4" /></span><div><p className="font-medium text-ink">{item.display_name}{self ? <span className="ml-2 text-xs text-ink-faint">（当前账号）</span> : null}</p><p className="mt-0.5 text-xs text-ink-dim">@{item.username}</p></div></div></td>
                 <td className={tdClass}><Badge tone={item.role === 'admin' ? 'info' : 'muted'}>{item.role === 'admin' ? '高级管理员' : '会议管理员'}</Badge></td>
                 <td className={tdClass}><Badge tone={item.active ? 'ok' : 'danger'}>{item.active ? '正常' : '已停用'}</Badge>{item.must_change_password ? <span className="ml-2 text-xs text-warn-ink">需改密</span> : null}</td>
                 <td className={tdClass}>{formatDateTime(item.last_login_at)}</td>

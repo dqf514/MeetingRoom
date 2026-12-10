@@ -1,3 +1,4 @@
+import { Video } from 'lucide-react';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../components/AuthProvider';
 import { JoinForm } from '../components/JoinForm';
@@ -24,8 +25,11 @@ export default function HomePage() {
   return (
     <div className="flex min-h-full items-center justify-center px-4 py-8 sm:px-6">
       <div className="w-full max-w-[440px]">
-        <div className="text-center text-xl font-semibold tracking-tight text-ink">MeetingRoom</div>
-        <div className="mt-6 rounded-2xl border border-line bg-panel p-5 shadow-panel sm:p-7">
+        <div className="flex items-center justify-center gap-3 text-center">
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-confirm text-white shadow-lg shadow-confirm/20"><Video aria-hidden="true" className="h-6 w-6" /></span>
+          <span className="text-[28px] font-bold tracking-[-0.03em] text-ink">MeetingRoom</span>
+        </div>
+        <div className="mt-7 rounded-2xl border border-confirm/15 bg-panel p-5 shadow-panel sm:p-7">
           <div className="mb-6 grid grid-cols-2 rounded-xl bg-panel-2 p-1" role="tablist" aria-label="访问方式">
             {(['login', 'join'] as const).map((tab) => (
               <button
@@ -36,7 +40,7 @@ export default function HomePage() {
                 aria-selected={mode === tab}
                 aria-controls={`panel-${tab}`}
                 tabIndex={mode === tab ? 0 : -1}
-                className={`min-h-11 cursor-pointer rounded-lg px-4 text-sm font-semibold outline-none transition focus-visible:ring-2 focus-visible:ring-focus ${mode === tab ? 'bg-panel text-ink shadow-sm' : 'text-ink-dim hover:text-ink'}`}
+                className={`min-h-11 cursor-pointer rounded-lg px-4 text-sm font-semibold outline-none transition focus-visible:ring-2 focus-visible:ring-focus ${mode === tab ? 'bg-panel font-semibold text-link shadow-sm ring-1 ring-confirm/10' : 'text-ink-dim hover:text-ink'}`}
                 onClick={() => setSearchParams(tab === 'join' ? { tab: 'join' } : {}, { replace: true })}
                 onKeyDown={(event) => {
                   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;

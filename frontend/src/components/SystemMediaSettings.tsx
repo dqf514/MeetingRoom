@@ -117,7 +117,7 @@ export function SystemMediaSettings() {
               ['summary_enabled', '会议总结', '根据转录生成摘要与行动项'],
             ].map(([key, label, description]) => {
               const checked = settings[key as keyof SystemSettings] as boolean;
-              return <label key={key} className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-panel-2/35 p-4"><input type="checkbox" className="mt-1 h-4 w-4 accent-confirm" checked={checked} onChange={() => setSettings((current) => current ? { ...current, [key]: !checked } : current)} /><span><span className="text-sm font-medium text-ink">{label}</span><span className="mt-1 block text-xs leading-5 text-ink-dim">{description}</span></span></label>;
+              return <label key={key} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${checked ? 'border-confirm/30 bg-confirm/5' : 'border-line bg-panel-2/35 hover:border-ink-faint/50'}`}><input type="checkbox" className="mt-1 h-4 w-4 accent-confirm" checked={checked} onChange={() => setSettings((current) => current ? { ...current, [key]: !checked } : current)} /><span><span className="text-sm font-medium text-ink">{label}</span><span className="mt-1 block text-xs leading-5 text-ink-dim">{description}</span></span></label>;
             })}
           </div>
           {error ? <ErrorText>{error}</ErrorText> : null}

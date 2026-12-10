@@ -1,14 +1,14 @@
 import { Check, CircleAlert, Copy, Eye, EyeOff, Loader2, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
 
-export const panelClass = 'rounded-2xl border border-line bg-panel shadow-panel';
+export const panelClass = 'rounded-2xl border border-line/90 bg-panel shadow-sm';
 export const inputClass =
-  'h-11 w-full rounded-xl border border-line bg-bg px-3.5 text-sm text-ink shadow-sm outline-none transition ' +
+  'h-11 w-full rounded-xl border border-line bg-panel px-3.5 text-sm text-ink shadow-sm outline-none transition ' +
   'placeholder:text-ink-faint hover:border-ink-faint/70 focus:border-focus focus:ring-2 focus:ring-focus/20 disabled:opacity-50';
 export const labelClass = 'text-sm font-medium leading-5 text-ink-dim';
-export const tableClass = 'w-full border-collapse text-sm';
+export const tableClass = 'w-full border-collapse text-sm [font-variant-numeric:tabular-nums]';
 export const thClass =
-  'whitespace-nowrap border-b border-line bg-panel-2/70 px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-dim';
+  'whitespace-nowrap border-b border-line bg-panel-2/60 px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-dim';
 export const tdClass = 'whitespace-nowrap border-b border-line/60 px-4 py-3.5 align-middle';
 
 export type ButtonVariant = 'go' | 'danger' | 'confirm' | 'warn' | 'subtle' | 'ghost';
@@ -17,9 +17,9 @@ export type ButtonSize = 'xs' | 'sm' | 'md';
 const VARIANTS: Record<ButtonVariant, string> = {
   go: 'border-transparent bg-go text-white shadow-sm hover:bg-go-hover active:bg-go-hover',
   danger: 'border-transparent bg-danger text-white shadow-sm hover:bg-danger-hover active:bg-danger-hover',
-  confirm: 'border-transparent bg-confirm text-white shadow-sm hover:bg-confirm-hover active:bg-confirm-hover',
+  confirm: 'border-transparent bg-confirm text-white shadow-sm shadow-confirm/20 hover:bg-confirm-hover active:bg-confirm-hover',
   warn: 'border-transparent bg-warn text-black shadow-sm hover:brightness-110',
-  subtle: 'border-line bg-panel-2 text-ink shadow-sm hover:border-ink-faint/70 hover:bg-line/70',
+  subtle: 'border-line bg-panel text-ink shadow-sm hover:border-ink-faint/70 hover:bg-panel-2',
   ghost: 'border-transparent bg-transparent text-ink-dim hover:bg-panel-2 hover:text-ink',
 };
 
@@ -73,7 +73,7 @@ const TONES: Record<BadgeTone, string> = {
 
 export function Badge({ tone = 'muted', children }: { tone?: BadgeTone; children: ReactNode }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium leading-none ${TONES[tone]}`}>
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold leading-none ${TONES[tone]}`}>
       {children}
     </span>
   );
@@ -136,17 +136,17 @@ export function Panel({
   bodyClassName?: string;
 }) {
   return (
-    <section className={`${panelClass} flex min-h-0 flex-col ${className}`}>
+    <section className={`${panelClass} flex min-h-0 min-w-0 flex-col ${className}`}>
       {title ? (
-        <header className="flex min-h-16 flex-wrap items-center gap-3 rounded-t-2xl border-b border-line bg-panel-2/35 px-4 py-3 sm:px-5">
+        <header className="flex min-h-16 flex-wrap items-center gap-3 rounded-t-2xl border-b border-line/80 bg-panel-2/45 px-4 py-3 sm:px-5">
           <div className="min-w-0">
-            <h2 className="text-base font-semibold tracking-tight text-ink">{title}</h2>
+            <h2 className="text-[15px] font-bold tracking-[-0.01em] text-ink">{title}</h2>
             {description ? <p className="mt-0.5 text-xs text-ink-dim">{description}</p> : null}
           </div>
           {actions ? <div className="ml-auto flex items-center gap-2">{actions}</div> : null}
         </header>
       ) : null}
-      <div className={`min-h-0 ${bodyClassName}`}>{children}</div>
+      <div className={`min-h-0 min-w-0 ${bodyClassName}`}>{children}</div>
     </section>
   );
 }
@@ -324,8 +324,8 @@ export function Modal({
         tabIndex={-1}
         className={`modal-enter max-h-[calc(100dvh-2rem)] w-full overflow-auto rounded-2xl border border-line bg-panel shadow-2xl outline-none ${width}`}
       >
-        <header className="flex items-center gap-3 border-b border-line px-5 py-4">
-          <h2 id={titleId} className="text-lg font-semibold text-ink">{title}</h2>
+        <header className="flex items-center gap-3 border-b border-line/80 bg-panel-2/35 px-5 py-4">
+          <h2 id={titleId} className="text-lg font-bold tracking-[-0.01em] text-ink">{title}</h2>
           <button
             type="button"
             onClick={onClose}
@@ -336,7 +336,7 @@ export function Modal({
           </button>
         </header>
         <div className={bodyClassName}>{children}</div>
-        {footer ? <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-4">{footer}</footer> : null}
+        {footer ? <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line/80 bg-panel-2/25 px-5 py-4">{footer}</footer> : null}
       </div>
     </div>
   );

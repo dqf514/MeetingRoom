@@ -77,7 +77,7 @@ export function CollaborationPanel({ code, join, isHost: initialIsHost, hostToke
 
   return (
     <aside aria-label="投票与签到" className="absolute inset-y-0 right-0 z-20 flex w-[min(24rem,92vw)] shrink-0 flex-col border-l border-line bg-panel shadow-2xl md:static md:w-80 md:shadow-none">
-      <header className="flex h-14 items-center gap-2 border-b border-line bg-panel-2/60 px-4">
+      <header className="flex h-16 items-center gap-2 border-b border-line/80 bg-panel-2/45 px-4">
         <Vote aria-hidden="true" className="h-4 w-4 text-link" /><span className="text-sm font-semibold text-ink">投票与签到</span>
         <button type="button" aria-label="关闭投票与签到" className="ml-auto rounded-lg p-2 text-ink-dim hover:bg-panel hover:text-ink" onClick={onClose}><X aria-hidden="true" className="h-4 w-4" /></button>
       </header>
@@ -86,7 +86,7 @@ export function CollaborationPanel({ code, join, isHost: initialIsHost, hostToke
         {isHost ? <div className="mb-4 grid grid-cols-2 gap-2"><Button size="sm" variant="confirm" icon={<Plus aria-hidden="true" className="h-4 w-4" />} onClick={() => setPollOpen(true)}>发起投票</Button><Button size="sm" variant="subtle" busy={busy} icon={<UserCheck aria-hidden="true" className="h-4 w-4" />} onClick={() => void run(() => startCheckIn(code, hostToken, duration))}>签到点名</Button></div> : null}
 
         {poll ? (
-          <section className="rounded-2xl border border-line bg-bg/50 p-4">
+          <section className="rounded-2xl border border-confirm/20 bg-confirm/5 p-4 shadow-sm">
             <div className="flex items-center gap-2"><BarChart3 aria-hidden="true" className="h-4 w-4 text-link" /><Badge tone="info">投票中</Badge><Badge tone={poll.anonymous ? 'muted' : 'ok'}>{poll.anonymous ? '匿名' : '实名'}</Badge><span className="ml-auto text-xs text-ink-faint">{poll.total} 票</span></div>
             <h2 className="mt-3 font-semibold text-ink">{poll.question}</h2>
             <p className="mt-1 text-xs text-ink-dim">{poll.host_name} 发起 · 单选</p>
@@ -111,7 +111,7 @@ export function CollaborationPanel({ code, join, isHost: initialIsHost, hostToke
           </section>
         ) : <div className="rounded-2xl border border-dashed border-line p-5 text-center text-sm text-ink-dim">当前没有进行中的投票</div>}
 
-        <section className="mt-4 rounded-2xl border border-line bg-bg/50 p-4">
+        <section className="mt-4 rounded-2xl border border-line/90 bg-panel p-4 shadow-sm">
           <div className="flex items-center gap-2"><UserCheck aria-hidden="true" className="h-4 w-4 text-success" /><h2 className="font-semibold text-ink">签到点名</h2>{checkin ? <Badge tone="ok">进行中</Badge> : null}</div>
           {checkin ? (
             <div className="mt-3">

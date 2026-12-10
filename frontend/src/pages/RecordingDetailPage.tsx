@@ -5,6 +5,7 @@ import { deleteRecording, getRecording } from '../api/endpoints';
 import type { Recording } from '../api/types';
 import { AuthDialog } from '../components/AuthDialog';
 import { useAuth } from '../components/AuthProvider';
+import { PageHeader } from '../components/PageHeader';
 import { usePageTitle } from '../components/PageTitle';
 import { Badge, Button, ConfirmDialog, ErrorText, Loading, Panel } from '../components/ui';
 import { describeError } from '../lib/errors';
@@ -92,19 +93,15 @@ export default function RecordingDetailPage() {
   const active = recording.status === 'starting' || recording.status === 'active';
   return (
     <div className="page-shell">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
-        <div className="min-w-0 flex-1">
-          <Link to="/console/history" className="text-link inline-flex min-h-11 items-center gap-2 text-sm"><ArrowLeft aria-hidden="true" className="h-4 w-4" />返回会议历史</Link>
-          <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink">会议录制</h1>
-          <p className="mt-1 font-mono text-sm tracking-wider text-ink-dim">{recording.meeting_code}</p>
-        </div>
-        <Badge tone={status.tone}>{status.label}</Badge>
+      <div className="flex flex-col gap-2">
+        <Link to="/console/history" className="text-link inline-flex min-h-11 items-center gap-2 text-sm"><ArrowLeft aria-hidden="true" className="h-4 w-4" />返回会议历史</Link>
+        <PageHeader title="会议录制" description={recording.meeting_code} icon={<FileVideo aria-hidden="true" className="h-6 w-6" />} actions={<Badge tone={status.tone}>{status.label}</Badge>} />
       </div>
       {error ? <ErrorText>{error}</ErrorText> : null}
 
       <Panel title="录制回放" description="使用安全临时链接播放，链接会在有效期后自动失效" bodyClassName="p-3 sm:p-5">
         {recording.download_url && recording.status === 'completed' ? (
-          <video className="aspect-video w-full rounded-xl bg-black" controls preload="metadata" src={recording.download_url}>你的浏览器不支持视频播放，请使用最新版浏览器。</video>
+          <video className="aspect-video max-h-[65vh] w-full rounded-xl border border-line/70 bg-black object-contain shadow-panel" controls preload="metadata" src={recording.download_url}>你的浏览器不支持视频播放，请使用最新版浏览器。</video>
         ) : (
           <div className="flex aspect-video max-h-[60vh] min-h-64 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-line bg-bg/50 p-6 text-center">
             <FileVideo aria-hidden="true" className="h-10 w-10 text-ink-faint" />
@@ -123,7 +120,7 @@ export default function RecordingDetailPage() {
             ['时长', formatDuration(recording.duration_sec)],
             ['文件大小', formatBytes(recording.size_bytes)],
             ['布局', recording.layout],
-          ].map(([label, value]) => <div key={label}><dt className="text-xs text-ink-faint">{label}</dt><dd className="mt-1 text-sm text-ink">{value}</dd></div>)}
+          ].map(([label, value]) => <div key={label} className="border-t border-line/70 pt-3"><dt className="text-xs font-medium text-ink-faint">{label}</dt><dd className="mt-1.5 text-sm font-semibold text-ink">{value}</dd></div>)}
         </dl>
         {recording.error ? <p className="mt-4 rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger-soft">{recording.error}</p> : null}
       </Panel>

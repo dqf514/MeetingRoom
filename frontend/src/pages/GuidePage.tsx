@@ -1,4 +1,4 @@
-import { ExternalLink, KeyRound, Plus, RefreshCw, Trash2, Webhook } from 'lucide-react';
+import { ExternalLink, KeyRound, Plus, RefreshCw, Settings2, Trash2, Webhook } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
   createApiKey,
@@ -14,6 +14,7 @@ import {
 import type { ApiKeyCreated, ApiKeyInfo, Health, Tenant, Usage, WebhookSubscription } from '../api/types';
 import { AuthDialog } from '../components/AuthDialog';
 import { useAuth } from '../components/AuthProvider';
+import { PageHeader } from '../components/PageHeader';
 import { usePageTitle } from '../components/PageTitle';
 import { SystemMediaSettings } from '../components/SystemMediaSettings';
 import { UserManagement } from '../components/UserManagement';
@@ -47,11 +48,19 @@ const WEBHOOK_EVENTS = [
 ];
 
 const SIGNING_STRING = 'METHOD\\nPATH\\nQUERY\\nX-Timestamp\\nX-Nonce\\nhex(sha256(raw_body))';
+const GUIDE_SECTIONS = [
+  { id: 'overview', label: '概览', adminOnly: false },
+  { id: 'users', label: '用户与权限', adminOnly: true },
+  { id: 'integrations', label: '开放集成', adminOnly: false },
+  { id: 'settings', label: '系统设置', adminOnly: true },
+] as const;
+type GuideSection = (typeof GUIDE_SECTIONS)[number]['id'];
 
 export default function GuidePage() {
   usePageTitle('系统管理');
   const { token: accessCode, user } = useAuth();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [section, setSection] = useState<GuideSection>('overview');
 
   /* ------------------------------------------------------------- health */
   const [health, setHealth] = useState<Health | null>(null);
@@ -221,16 +230,38 @@ export default function GuidePage() {
 
   const healthTone = health?.status === 'ok' ? 'ok' : health?.status === 'degraded' ? 'warn' : 'danger';
   const healthLabel = health?.status === 'ok' ? '正常' : health?.status === 'degraded' ? '降级' : '异常';
+  const visibleSections = GUIDE_SECTIONS.filter((item) => !item.adminOnly || user?.role === 'admin');
 
   return (
     <div className="page-shell">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-ink">系统管理</h1>
-        <p className="mt-1 text-sm text-ink-dim">监控服务状态、查看用量，并管理开放 API 与事件订阅。</p>
-      </div>
+      <PageHeader title="系统管理" description="监控服务状态、查看用量，并管理开放 API 与事件订阅。" icon={<Settings2 aria-hidden="true" className="h-6 w-6" />} />
       <ErrorText>{adminError}</ErrorText>
+      <div className="flex max-w-full gap-1 overflow-x-auto rounded-2xl border border-line/80 bg-panel p-1.5 shadow-sm sm:w-fit" role="tablist" aria-label="系统管理分类">
+        {visibleSections.map((item, index) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={`guide-tab-${item.id}`}
+            aria-selected={section === item.id}
+            aria-controls={`guide-panel-${item.id}`}
+            tabIndex={section === item.id ? 0 : -1}
+            className={`min-h-11 shrink-0 cursor-pointer rounded-xl px-4 text-sm font-semibold outline-none transition focus-visible:ring-2 focus-visible:ring-focus ${section === item.id ? 'bg-confirm/10 text-link shadow-sm' : 'text-ink-dim hover:bg-panel-2/60 hover:text-ink'}`}
+            onClick={() => setSection(item.id)}
+            onKeyDown={(event) => {
+              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+              event.preventDefault();
+              const direction = event.key === 'ArrowRight' ? 1 : -1;
+              const next = visibleSections[(index + direction + visibleSections.length) % visibleSections.length];
+              setSection(next.id);
+              document.getElementById(`guide-tab-${next.id}`)?.focus();
+            }}
+          >{item.label}</button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`guide-panel-${section}`} aria-labelledby={`guide-tab-${section}`} className="contents">
       {/* ---------------------------------------------------------- health */}
-      <Panel
+      {section === 'overview' ? <Panel
         title="系统状态"
         actions={
           <>
@@ -281,12 +312,12 @@ export default function GuidePage() {
             </tbody>
           </table>
         )}
-      </Panel>
+      </Panel> : null}
 
-      <div className="grid gap-2 lg:grid-cols-2">
+      {section === 'overview' || section === 'integrations' ? <div className="grid gap-4">
         {/* ------------------------------------------------- open api doc */}
-        <Panel title="开放 API 接入说明">
-          <div className="flex flex-col gap-1.5 text-xs leading-relaxed text-ink-dim">
+        {section === 'integrations' ? <Panel title="开放 API 接入说明">
+          <div className="flex flex-col gap-3 text-sm leading-6 text-ink-dim">
             <p>
               集成方使用 HMAC-SHA256 签名调用开放接口（网页端不使用该方式）。每个请求需携带以下请求头：
             </p>
@@ -305,7 +336,7 @@ export default function GuidePage() {
               </li>
             </ul>
             <p>签名串（各段以换行符连接，PATH 不含查询串，QUERY 为原始查询串、无查询串时为空，raw_body 为请求体原始字节）：</p>
-            <pre className="overflow-x-auto rounded border border-line bg-bg p-2 font-mono text-xs text-ink">
+            <pre className="overflow-x-auto rounded-xl border border-line/70 bg-panel-2/45 p-3 font-mono text-xs leading-5 text-ink">
               {SIGNING_STRING}
             </pre>
             <p>
@@ -313,7 +344,7 @@ export default function GuidePage() {
               ，其中 secret 为创建 API 密钥时一次性返回的 secret。服务端以相同算法重算并做常量时间比对。
             </p>
             <p>curl 示例（KEY / SECRET 为占位变量）：</p>
-            <pre className="overflow-x-auto rounded border border-line bg-bg p-2 font-mono text-xs leading-relaxed text-ink">
+            <pre className="overflow-x-auto rounded-xl border border-line/70 bg-panel-2/45 p-3 font-mono text-xs leading-5 text-ink">
               {[
                 'TS=$(date +%s); NONCE=$(head -c 8 /dev/urandom | xxd -p)',
                 'BODY=\'{"title":"周例会","host_name":"张三"}\'',
@@ -335,10 +366,10 @@ export default function GuidePage() {
               。
             </p>
           </div>
-        </Panel>
+        </Panel> : null}
 
         {/* ------------------------------------------------ tenant + usage */}
-        <div className="flex flex-col gap-2">
+        {section === 'overview' ? <div className="grid gap-4 xl:grid-cols-2">
           <Panel
             title="租户信息"
             actions={
@@ -399,22 +430,22 @@ export default function GuidePage() {
                 </div>
                 {usage ? (
                   <>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <div className="rounded border border-line bg-panel-2 px-2 py-1">
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-4">
+                      <div className="min-w-0">
                         <div className="text-xs text-ink-faint">参会人分钟</div>
-                        <div className="text-sm font-medium text-ink">{formatNumber(usage.participant_minutes)}</div>
+                        <div className="mt-1 text-xl font-bold tracking-[-0.02em] text-ink">{formatNumber(usage.participant_minutes)}</div>
                       </div>
-                      <div className="rounded border border-line bg-panel-2 px-2 py-1">
+                      <div className="min-w-0">
                         <div className="text-xs text-ink-faint">录制秒数</div>
-                        <div className="text-sm font-medium text-ink">{formatNumber(usage.recording_seconds)}</div>
+                        <div className="mt-1 text-xl font-bold tracking-[-0.02em] text-ink">{formatNumber(usage.recording_seconds)}</div>
                       </div>
-                      <div className="rounded border border-line bg-panel-2 px-2 py-1">
+                      <div className="min-w-0">
                         <div className="text-xs text-ink-faint">存储占用</div>
-                        <div className="text-sm font-medium text-ink">{formatBytes(usage.storage_bytes)}</div>
+                        <div className="mt-1 text-xl font-bold tracking-[-0.02em] text-ink">{formatBytes(usage.storage_bytes)}</div>
                       </div>
-                      <div className="rounded border border-line bg-panel-2 px-2 py-1">
+                      <div className="min-w-0">
                         <div className="text-xs text-ink-faint">会议数</div>
-                        <div className="text-sm font-medium text-ink">{formatNumber(usage.meetings_count)}</div>
+                        <div className="mt-1 text-xl font-bold tracking-[-0.02em] text-ink">{formatNumber(usage.meetings_count)}</div>
                       </div>
                     </div>
                     {usage.series?.length ? (
@@ -448,14 +479,14 @@ export default function GuidePage() {
               </div>
             )}
           </Panel>
-        </div>
-      </div>
+        </div> : null}
+      </div> : null}
 
-      {accessCode && user?.role === 'admin' ? <UserManagement token={accessCode} currentUser={user} /> : null}
+      {section === 'users' && accessCode && user?.role === 'admin' ? <UserManagement token={accessCode} currentUser={user} /> : null}
 
-      <div className="grid gap-2 lg:grid-cols-2">
+      {section === 'integrations' ? <div className="grid gap-4 lg:grid-cols-2">
         {/* -------------------------------------------------------- webhooks */}
-        <Panel title="Webhook 订阅">
+        <Panel title="Webhook 订阅" bodyClassName="overflow-x-auto">
           <div className="flex flex-col gap-2">
             <div className="grid gap-1 sm:grid-cols-2">
               {WEBHOOK_EVENTS.map((evt) => (
@@ -513,7 +544,7 @@ export default function GuidePage() {
                           }
                           className={`min-h-9 cursor-pointer rounded-lg border px-3 py-1.5 font-mono text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
                             checked
-                              ? 'border-confirm bg-confirm/20 text-ink'
+                              ? 'border-confirm/50 bg-confirm/10 font-semibold text-link shadow-sm'
                               : 'border-line bg-panel-2 text-ink-dim hover:text-ink'
                           }`}
                         >
@@ -579,7 +610,7 @@ export default function GuidePage() {
         </Panel>
 
         {/* -------------------------------------------------------- api keys */}
-        <Panel title="API 密钥">
+        <Panel title="API 密钥" bodyClassName="overflow-x-auto">
           {!accessCode || user?.role !== 'admin' ? (
             <EmptyHint>API 密钥管理仅高级管理员可用</EmptyHint>
           ) : (
@@ -599,7 +630,7 @@ export default function GuidePage() {
               </form>
 
               {newKey ? (
-                <div className="flex flex-col gap-1 rounded border border-warn/40 bg-warn/10 p-2">
+                <div className="flex flex-col gap-2 rounded-xl border border-warn/40 bg-warn/10 p-3">
                   <div className="flex items-center gap-2">
                     <KeyRound className="h-3 w-3 text-warn-ink" />
                     <span className="text-xs text-ink">密钥已创建，secret 仅显示一次，请立即保存。</span>
@@ -664,9 +695,9 @@ export default function GuidePage() {
             </div>
           )}
         </Panel>
-      </div>
+      </div> : null}
 
-      <Panel title="相关链接">
+      {section === 'integrations' ? <Panel title="相关链接">
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <a
             href="/api/docs"
@@ -684,9 +715,10 @@ export default function GuidePage() {
             录制模板仅在 LiveKit Egress 容器内使用，需携带 url / token / layout 查询参数。
           </span>
         </div>
-      </Panel>
+      </Panel> : null}
 
-      <SystemMediaSettings />
+      {section === 'settings' ? <SystemMediaSettings /> : null}
+      </div>
 
       <ConfirmDialog
         open={Boolean(pendingWebhook)}

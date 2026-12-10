@@ -5,6 +5,7 @@ import { listRecordings } from '../api/endpoints';
 import type { Recording } from '../api/types';
 import { AuthDialog } from '../components/AuthDialog';
 import { useAuth } from '../components/AuthProvider';
+import { PageHeader } from '../components/PageHeader';
 import { usePageTitle } from '../components/PageTitle';
 import {
   Badge,
@@ -149,12 +150,9 @@ export default function RecordingsPage() {
   return (
     <div className="page-shell">
       {successMessage ? <p role="status" className="rounded-xl border border-go/30 bg-go/10 px-4 py-3 text-sm text-success">{successMessage}</p> : null}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-ink">录制管理</h1>
-        <p className="mt-1 text-sm text-ink-dim">查找和回放会议录制，进行中的录制每 15 秒自动更新。</p>
-      </div>
+      <PageHeader title="录制管理" description="查找和回放会议录制，进行中的录制每 15 秒自动更新。" icon={<FileVideo aria-hidden="true" className="h-6 w-6" />} />
 
-      <Panel title="筛选与权限" description="管理员可直接查看，主持人也可使用对应会议的令牌">
+      <Panel title="筛选与权限" description="管理员可直接查看，主持人也可使用对应会议的令牌" className="border-confirm/10">
         <form className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-[180px_180px_minmax(240px,1fr)_auto]" onSubmit={applyFilters}>
           <Field label="会议号" hint="可选">
             <input className={`${inputClass} font-mono tracking-wider`} value={meetingCode} inputMode="numeric" maxLength={9} placeholder="9 位数字" onChange={(event) => setMeetingCode(event.target.value.replace(/[^\d]/g, ''))} />

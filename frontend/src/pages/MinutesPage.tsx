@@ -4,6 +4,7 @@ import { listMeetingActivities } from '../api/endpoints';
 import type { MeetingActivity } from '../api/types';
 import { useAuth } from '../components/AuthProvider';
 import { AttachmentView } from '../components/AttachmentView';
+import { PageHeader } from '../components/PageHeader';
 import { usePageTitle } from '../components/PageTitle';
 import { Button, EmptyHint, ErrorText, Field, Panel, inputClass, tableClass, tdClass, thClass } from '../components/ui';
 import { describeError } from '../lib/errors';
@@ -53,8 +54,8 @@ export default function MinutesPage() {
 
   return (
     <div className="page-shell">
-      <div><h1 className="text-2xl font-bold tracking-tight text-ink">会议记录</h1><p className="mt-1 text-sm text-ink-dim">查看聊天、文件、投票与签到点名等活动时间线。</p></div>
-      <Panel title="查询会议">
+      <PageHeader title="会议记录" description="查看聊天、文件、投票与签到点名等活动时间线。" icon={<FileText aria-hidden="true" className="h-6 w-6" />} />
+      <Panel title="查询会议" className="border-confirm/10">
         <form className="flex flex-col items-end gap-3 sm:flex-row" onSubmit={load}>
           <Field label="会议号" className="w-full sm:max-w-xs"><input className={`${inputClass} font-mono tracking-wider`} value={code} inputMode="numeric" maxLength={9} placeholder="9 位数字" onChange={(event) => setCode(event.target.value.replace(/[^\d]/g, ''))} /></Field>
           <Button type="submit" variant="confirm" size="md" busy={loading} icon={<Search aria-hidden="true" className="h-4 w-4" />}>查询记录</Button>

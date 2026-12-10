@@ -141,7 +141,7 @@ export default function MeetingPage() {
   if (phase === 'ended') {
     return (
       <div className="flex h-full items-center justify-center p-4">
-        <Panel className="w-full max-w-lg" bodyClassName="p-6 text-center sm:p-8">
+        <Panel className="w-full max-w-lg border-go/20 shadow-panel" bodyClassName="p-6 text-center sm:p-8">
           <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-go/15 text-success"><CheckCircle2 aria-hidden="true" className="h-7 w-7" /></span>
           <h1 className="mt-5 text-xl font-semibold text-ink">会议已结束</h1>
           <p className="mt-2 text-sm leading-6 text-ink-dim">{endReason || '会议已结束，连接已断开。'}</p>
@@ -162,11 +162,11 @@ export default function MeetingPage() {
     <div className="flex min-h-full items-start justify-center p-4 sm:items-center sm:p-6">
       <div className="w-full max-w-lg">
         <div className="mb-5 text-center">
-          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-confirm/15 text-link"><VideoOff aria-hidden="true" className="h-6 w-6" /></span>
-          <h1 className="mt-4 text-2xl font-bold tracking-tight text-ink">{meeting?.title || '加入视频会议'}</h1>
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-confirm/15 bg-confirm/10 text-link shadow-sm"><VideoOff aria-hidden="true" className="h-7 w-7" /></span>
+          <h1 className="mt-4 text-balance text-[28px] font-bold leading-tight tracking-[-0.02em] text-ink">{meeting?.title || '加入视频会议'}</h1>
           <p className="mt-2 text-sm text-ink-dim">会议号 <span className="font-mono tracking-widest text-ink">{code}</span></p>
         </div>
-        <Panel title="参会信息" description="你的姓名会显示给其他参会者">
+        <Panel title="参会信息" description="你的姓名会显示给其他参会者" className="border-confirm/15 shadow-panel">
           <form className="flex flex-col gap-4" onSubmit={(event) => {
             event.preventDefault();
             const name = displayName.trim();

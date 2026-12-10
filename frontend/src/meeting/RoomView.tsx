@@ -84,10 +84,10 @@ function parseRole(metadata: string | undefined): string {
 function AudioParticipantCard({ participant, compact = false }: { participant: LiveKitParticipant; compact?: boolean }) {
   const name = participant.name || participant.identity;
   return (
-    <div aria-label={`${name}，纯语音参会`} className={`flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-line bg-panel text-center ${compact ? 'aspect-video w-36 shrink-0 p-2 md:w-full' : 'min-h-40 p-4'}`}>
-      <span className={`flex items-center justify-center rounded-full bg-confirm/15 font-semibold text-link ${compact ? 'h-8 w-8 shrink-0 text-sm' : 'h-14 w-14 text-xl'}`}>{name.trim().slice(0, 1).toUpperCase() || '?'}</span>
-      <span className="mt-2 max-w-full truncate text-xs font-medium text-ink" title={name}>{name}</span>
-      <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-ink-faint">
+    <div aria-label={`${name}，纯语音参会`} className={`flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-line/90 bg-panel text-center shadow-sm ${compact ? 'aspect-video w-36 shrink-0 p-2 md:w-full' : 'min-h-40 p-4'}`}>
+      <span className={`flex items-center justify-center rounded-full border border-confirm/20 bg-confirm/10 font-bold text-link ${compact ? 'h-8 w-8 shrink-0 text-sm' : 'h-20 w-20 text-2xl'}`}>{name.trim().slice(0, 1).toUpperCase() || '?'}</span>
+      <span className={`mt-3 max-w-full truncate font-semibold text-ink ${compact ? 'mt-2 text-xs' : 'text-base'}`} title={name}>{name}</span>
+      <span className={`mt-1 inline-flex items-center gap-1 text-ink-faint ${compact ? 'text-[11px]' : 'text-xs'}`}>
         {participant.isMicrophoneEnabled ? <Mic aria-hidden="true" className="h-3.5 w-3.5 text-success" /> : <MicOff aria-hidden="true" className="h-3.5 w-3.5 text-danger-soft" />}
         {participant.isMicrophoneEnabled ? '麦克风已开启' : '已静音'}
       </span>
@@ -191,7 +191,7 @@ function Stage({ code, join, meeting, hostToken, onMeetingChange, layout, onSess
     <div className="participant-grid grid h-full min-h-0 gap-2 overflow-auto p-2" data-count={visibleCount} style={{ gridTemplateColumns: gridColumns(visibleCount) }}>
       {visibleCount === 0 ? (
         <div className="col-span-full flex h-full min-h-48 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-line bg-panel/40 p-6 text-center text-sm text-ink-dim">
-          <VideoOff aria-hidden="true" className="h-8 w-8 shrink-0 text-ink-faint" />
+          <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-confirm/15 bg-confirm/10 text-link"><VideoOff aria-hidden="true" className="h-7 w-7 shrink-0" /></span>
           <div><p className="font-medium text-ink">画面已准备就绪</p><p className="mt-1 text-xs">使用下方控制栏开启摄像头或共享屏幕</p></div>
         </div>
       ) : (
@@ -215,7 +215,7 @@ function ParticipantsPanel({ onClose, code, hostToken, isHost }: { onClose: () =
 
   return (
     <aside aria-label="参会者列表" className="absolute inset-y-0 right-0 z-20 flex w-[min(20rem,85vw)] shrink-0 flex-col border-l border-line bg-panel shadow-2xl md:static md:w-64 md:shadow-none">
-      <header className="flex h-14 items-center gap-2 border-b border-line bg-panel-2/60 px-4">
+      <header className="flex h-16 items-center gap-2 border-b border-line/80 bg-panel-2/45 px-4">
         <Users aria-hidden="true" className="h-4 w-4 text-ink-dim" />
         <span className="text-sm font-semibold text-ink">参会者</span>
         <span className="rounded-full bg-panel px-2 py-0.5 text-xs text-ink-dim">{participants.length}</span>
@@ -392,7 +392,7 @@ function ControlBar({
   }, [room, code, hostToken, transferIdentity, leave]);
 
   return (
-    <footer className="flex flex-col border-t border-line bg-panel">
+    <footer className="z-10 flex flex-col border-t border-line/80 bg-panel shadow-lg">
       <HostTransferListener code={code} onHostToken={handleHostToken} />
       <MicrophoneInvitationListener code={code} join={join} />
       {mediaAccessIssue ? <div role="alert" className="border-b border-line px-3 py-2"><ErrorText>{mediaAccessIssue}</ErrorText></div> : null}
@@ -662,9 +662,9 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
       onDisconnected={() => void handleDisconnected()}
       className="flex h-full min-h-0 flex-col bg-bg"
     >
-      <header className="flex min-h-14 shrink-0 items-center gap-3 border-b border-line/70 bg-panel/60 px-3 py-2 sm:px-4">
+      <header className="z-10 flex min-h-16 shrink-0 items-center gap-3 border-b border-line/80 bg-panel px-3 py-2 shadow-sm sm:px-4">
         <div className="min-w-0">
-          <h1 className="truncate text-sm font-semibold text-ink">{meeting?.title || `会议 ${code}`}</h1>
+          <h1 className="truncate text-[15px] font-bold tracking-[-0.01em] text-ink">{meeting?.title || `会议 ${code}`}</h1>
           <p className="mt-0.5 font-mono text-xs tracking-wider text-ink-faint">{code}</p>
         </div>
         <ConnectionBadge />

@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, RefreshCw, X } from 'lucide-react';
+import { ArrowRight, CalendarPlus, CheckCircle2, RefreshCw, Video, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { createMeeting, listMeetings, listUserOptions } from '../api/endpoints';
@@ -6,6 +6,7 @@ import type { Meeting, MeetingCreated, User } from '../api/types';
 import { useAuth } from '../components/AuthProvider';
 import { HostAccountInput } from '../components/HostAccountInput';
 import { MeetingSettingsDialog } from '../components/MeetingSettingsDialog';
+import { PageHeader } from '../components/PageHeader';
 import { usePageTitle } from '../components/PageTitle';
 import {
   Badge,
@@ -35,7 +36,7 @@ function requestKey(): string {
 
 function MeetingSwitch({ label, checked, onChange }: { label: string; checked: boolean; onChange: () => void }) {
   return (
-    <div className="flex min-h-14 items-center gap-3 rounded-xl border border-line/80 bg-panel-2/35 px-3.5 py-2">
+    <div className={`flex min-h-14 items-center gap-3 rounded-xl border px-3.5 py-2 transition-colors ${checked ? 'border-confirm/25 bg-confirm/5' : 'border-line/80 bg-panel-2/35'}`}>
       <span className="min-w-0 flex-1 text-sm font-medium text-ink">{label}</span>
       <button type="button" role="switch" aria-label={label} aria-checked={checked} className="flex h-11 w-14 shrink-0 cursor-pointer items-center justify-center rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-focus" onClick={onChange}>
         <span className={`relative h-7 w-12 rounded-full transition-colors ${checked ? 'bg-confirm' : 'bg-line'}`}><span className={`absolute left-0 top-1 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${checked ? 'translate-x-6' : 'translate-x-1'}`} /></span>
@@ -54,7 +55,7 @@ export default function DashboardPage() {
   const [maxParticipants, setMaxParticipants] = useState('');
   const [passwordRequired, setPasswordRequired] = useState(true);
   const [screenShareEnabled, setScreenShareEnabled] = useState(true);
-  const [recordingEnabled, setRecordingEnabled] = useState(true);
+  const [recordingEnabled, setRecordingEnabled] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const [created, setCreated] = useState<MeetingCreated | null>(null);
@@ -117,8 +118,11 @@ export default function DashboardPage() {
     setRecentLoading(true);
     setRecentError('');
     try {
-      const page = await listMeetings(accessCode, { limit: 5 });
-      setRecent(page.items ?? []);
+      const [scheduled, active] = await Promise.all([
+        listMeetings(accessCode, { status: 'scheduled', limit: 5 }),
+        listMeetings(accessCode, { status: 'active', limit: 5 }),
+      ]);
+      setRecent([...scheduled.items, ...active.items].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 5));
     } catch (error) {
       setRecentError(describeError(error));
       setRecent([]);
@@ -133,43 +137,50 @@ export default function DashboardPage() {
 
   return (
     <div className="page-shell gap-4 p-4 sm:p-5">
-      <Panel title="创建会议" bodyClassName="p-4 sm:px-5">
+      <PageHeader title="会议" description="创建会议，或进入尚未结束的会议。" icon={<Video aria-hidden="true" className="h-6 w-6" />} />
+      <Panel title={<span className="inline-flex items-center gap-2.5"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-confirm/10 text-link"><CalendarPlus aria-hidden="true" className="h-4 w-4" /></span>创建会议</span>} className="border-confirm/15 shadow-panel" bodyClassName="p-4 sm:px-5">
         <form className="flex flex-col gap-4" onSubmit={handleCreate}>
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(240px,1fr)_140px]">
-            <Field label="会议标题">
-              <input
-                className={createInputClass}
-                value={title}
-                maxLength={200}
-                autoComplete="off"
-                placeholder="输入会议标题"
-                onChange={(event) => setTitle(event.target.value)}
-              />
-            </Field>
-            <Field label="主持人">
-              <HostAccountInput users={users} value={hostUserId} onChange={setHostUserId} className="create-meeting-input h-12 bg-panel text-[15px]" />
-            </Field>
-            <Field label="人数上限">
-              <input
-                className={createInputClass}
-                value={maxParticipants}
-                inputMode="numeric"
-                maxLength={3}
-                placeholder="50"
-                aria-label="人数上限，2 到 500 人"
-                onChange={(event) => setMaxParticipants(event.target.value.replace(/[^\d]/g, ''))}
-              />
-            </Field>
-          </div>
-          <div className="grid gap-3 md:grid-cols-3">
-            <MeetingSwitch label="会议密码" checked={passwordRequired} onChange={() => setPasswordRequired((current) => !current)} />
-            <MeetingSwitch label="屏幕共享" checked={screenShareEnabled} onChange={() => setScreenShareEnabled((current) => !current)} />
-            <MeetingSwitch label="自动录制" checked={recordingEnabled} onChange={() => setRecordingEnabled((current) => !current)} />
+          <div className="grid gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(340px,.55fr)]">
+            <div className="flex flex-col gap-4">
+              <Field label="会议标题">
+                <input
+                  className={createInputClass}
+                  value={title}
+                  maxLength={200}
+                  autoComplete="off"
+                  placeholder="输入会议标题"
+                  onChange={(event) => setTitle(event.target.value)}
+                />
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_140px]">
+                <Field label="主持人">
+                  <HostAccountInput users={users} value={hostUserId} onChange={setHostUserId} className="create-meeting-input h-12 bg-panel text-[15px]" />
+                </Field>
+                <Field label="人数上限">
+                  <input
+                    className={createInputClass}
+                    value={maxParticipants}
+                    inputMode="numeric"
+                    maxLength={3}
+                    placeholder="50"
+                    aria-label="人数上限，2 到 500 人"
+                    onChange={(event) => setMaxParticipants(event.target.value.replace(/[^\d]/g, ''))}
+                  />
+                </Field>
+              </div>
+            </div>
+            <div className="flex flex-col gap-3 rounded-xl bg-panel-2/35 p-3.5">
+              <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-1">
+                <MeetingSwitch label="会议密码" checked={passwordRequired} onChange={() => setPasswordRequired((current) => !current)} />
+                <MeetingSwitch label="屏幕共享" checked={screenShareEnabled} onChange={() => setScreenShareEnabled((current) => !current)} />
+                <MeetingSwitch label="自动录制" checked={recordingEnabled} onChange={() => setRecordingEnabled((current) => !current)} />
+              </div>
+              <div className="mt-auto border-t border-line/70 pt-3">
+                <Button type="submit" variant="confirm" size="md" className="w-full" busy={creating}>{creating ? '创建中…' : '创建会议'}</Button>
+              </div>
+            </div>
           </div>
           <ErrorText>{createError}</ErrorText>
-          <div className="flex justify-end border-t border-line/70 pt-3">
-            <Button type="submit" variant="confirm" size="md" className="min-w-32" busy={creating}>{creating ? '创建中…' : '创建会议'}</Button>
-          </div>
         </form>
       </Panel>
 
@@ -196,21 +207,21 @@ export default function DashboardPage() {
       ) : null}
 
       <Panel
-        title="近期会议"
+        title="会议列表"
         actions={
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="sm" className="w-10 px-0" icon={<RefreshCw aria-hidden="true" className="h-4 w-4" />} onClick={() => void loadRecent()} busy={recentLoading} aria-label="刷新近期会议" title="刷新" />
+            <Button variant="ghost" size="sm" className="w-10 px-0" icon={<RefreshCw aria-hidden="true" className="h-4 w-4" />} onClick={() => void loadRecent()} busy={recentLoading} aria-label="刷新会议列表" title="刷新" />
             <Link to="/console/history" className="text-link inline-flex min-h-10 items-center rounded-lg px-3 text-sm">全部</Link>
           </div>
         }
         bodyClassName="p-0"
       >
         {recentLoading && recent.length === 0 ? (
-          <Loading label="正在加载近期会议…" />
+          <Loading label="正在加载会议列表…" />
         ) : recentError ? (
           <div className="p-5"><ErrorText>{recentError}<Button variant="ghost" size="xs" className="ml-2" onClick={() => void loadRecent()}>重试</Button></ErrorText></div>
         ) : recent.length === 0 ? (
-          <EmptyHint>暂无会议</EmptyHint>
+          <EmptyHint>没有正在进行中的会议</EmptyHint>
         ) : (
           <>
             <div className="hidden overflow-x-auto md:block">

@@ -1,4 +1,4 @@
-import { KeyRound, LogOut, Moon, Sun, UserRound } from 'lucide-react';
+import { KeyRound, LogOut, Moon, Sun, UserRound, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { AuthDialog } from './AuthDialog';
@@ -40,17 +40,17 @@ export function TopBar() {
 
   return (
     <>
-      <header className="z-30 flex h-16 shrink-0 items-center gap-6 border-b border-line/80 bg-bg/95 px-4 backdrop-blur-xl sm:px-6">
-        <Link to="/console" className="flex min-h-11 shrink-0 items-center text-base font-semibold tracking-tight text-ink" aria-label="MeetingRoom 控制台">MeetingRoom</Link>
+      <header className="z-30 flex h-16 shrink-0 items-center gap-6 border-b border-line/80 bg-panel px-4 shadow-sm sm:px-6">
+        <Link to="/console" className="flex min-h-11 shrink-0 items-center gap-2.5 text-[17px] font-bold tracking-[-0.02em] text-ink" aria-label="MeetingRoom 控制台"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-confirm text-white shadow-sm shadow-confirm/20"><Video aria-hidden="true" className="h-4.5 w-4.5" /></span>MeetingRoom</Link>
         <nav className="hidden items-center gap-1 md:flex" aria-label="主导航">
           {NAV.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `inline-flex min-h-11 items-center rounded-xl px-3.5 text-sm font-medium transition-colors ${isActive ? 'bg-panel-2 text-ink' : 'text-ink-dim hover:bg-panel-2/60 hover:text-ink'}`}>{item.label}</NavLink>
+            <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `inline-flex min-h-11 items-center rounded-xl px-3.5 text-sm font-medium transition-colors ${isActive ? 'bg-confirm/10 font-semibold text-link shadow-sm' : 'text-ink-dim hover:bg-panel-2/60 hover:text-ink'}`}>{item.label}</NavLink>
           ))}
         </nav>
         <div ref={accountRef} className="relative ml-auto">
           <button
             type="button"
-            className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-line bg-panel text-ink-dim outline-none transition hover:border-focus hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
+            className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-confirm/20 bg-confirm/10 text-link outline-none transition hover:border-focus hover:bg-confirm/15 focus-visible:ring-2 focus-visible:ring-focus"
             aria-label="账号菜单"
             aria-expanded={menuOpen}
             aria-controls="account-menu"
@@ -70,7 +70,7 @@ export function TopBar() {
         </div>
       </header>
       <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 border-t border-line bg-panel/95 px-3 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden" aria-label="移动端主导航">
-        {NAV.map((item) => <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `flex min-h-14 items-center justify-center text-sm font-medium ${isActive ? 'text-link' : 'text-ink-dim'}`}>{item.label}</NavLink>)}
+        {NAV.map((item) => <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `flex min-h-14 items-center justify-center text-sm font-medium ${isActive ? 'bg-confirm/10 font-semibold text-link' : 'text-ink-dim'}`}>{item.label}</NavLink>)}
       </nav>
       <AuthDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />
     </>
