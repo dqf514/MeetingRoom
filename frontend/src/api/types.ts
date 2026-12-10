@@ -9,6 +9,7 @@ export type User = {
   created_at: string;
   last_login_at: string | null;
 };
+export type Captcha = { id: string; svg: string; expires_in: number };
 export type LoginResponse = { token: string; user: User; expires_at: string };
 
 export type Meeting = {
@@ -21,6 +22,7 @@ export type Meeting = {
   password_required: boolean;
   recording_active: boolean;
   screen_share_enabled: boolean;
+  annotation_enabled: boolean;
   recording_enabled: boolean;
   max_participants: number;
   room_name: string;
@@ -155,9 +157,23 @@ export type CheckInState = {
 
 export type CollaborationState = { active_poll: PollState | null; active_checkin: CheckInState | null };
 
+export type AnnotationKind = 'pen' | 'rect' | 'ellipse' | 'text';
+export type Annotation = {
+  id: string;
+  kind: AnnotationKind;
+  color: string;
+  width: number;
+  points: [number, number][];
+  text: string;
+  author_identity: string;
+  author_name: string;
+  created_at: string;
+};
+export type AnnotationInput = Pick<Annotation, 'kind' | 'color' | 'width' | 'points' | 'text'>;
+
 export type MeetingActivity = {
   id: string;
-  kind: 'chat' | 'chat_file' | 'poll' | 'poll_vote' | 'checkin' | 'checkin_response';
+  kind: 'chat' | 'chat_file' | 'poll' | 'poll_vote' | 'checkin' | 'checkin_response' | 'annotation';
   actor_identity: string;
   actor_name: string;
   payload: Record<string, unknown>;

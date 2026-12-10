@@ -1,128 +1,136 @@
-import { CalendarPlus, CheckCircle2, FileVideo, Globe2, LayoutDashboard, LockKeyhole, LogIn, ShieldCheck, UserRound, Video } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
+import { getCaptcha } from '../api/endpoints';
+import type { Captcha } from '../api/types';
 import { describeError } from '../lib/errors';
 import { useAuth } from './AuthProvider';
 import { Button, ErrorText, Field, PasswordInput, inputClass } from './ui';
-
-export function AuthBrandPanel({ className = '' }: { className?: string }) {
-  return (
-    <aside className={`relative overflow-hidden bg-confirm/10 p-7 ${className}`}>
-      <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full bg-confirm/20 blur-3xl" />
-      <div className="relative flex h-full flex-col">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-confirm shadow-lg shadow-confirm/20"><Video aria-hidden="true" className="h-5 w-5 text-white" /></span>
-          <div><span className="block font-bold text-ink">MeetingRoom</span><span className="block text-[11px] text-ink-dim">企业视频协作</span></div>
-        </div>
-        <div className="my-auto py-10">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-link">Meeting workspace</p>
-          <h2 className="mt-3 text-balance text-2xl font-bold leading-snug tracking-tight text-ink">一个账号，<br />掌控每一次协作</h2>
-          <p className="mt-4 text-sm leading-6 text-ink-dim">从会议创建到录制归档，为你的团队提供清晰、安全的管理入口。</p>
-          <ul className="mt-7 flex flex-col gap-4">
-            {[
-              [CalendarPlus, '创建会议并管理参会体验'],
-              [FileVideo, '集中查找与归档会议录制'],
-              [LayoutDashboard, '分级权限与系统统一管理'],
-            ].map(([Icon, label]) => {
-              const ItemIcon = Icon as typeof CalendarPlus;
-              return <li key={label as string} className="flex items-center gap-3 text-sm text-ink-dim"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line/70 bg-panel/45 text-link"><ItemIcon aria-hidden="true" className="h-4 w-4" /></span>{label as string}</li>;
-            })}
-          </ul>
-        </div>
-        <div className="flex items-center gap-2 border-t border-line/60 pt-5 text-xs text-ink-dim"><Globe2 aria-hidden="true" className="h-4 w-4 text-success" />仅加入会议无需管理账号</div>
-      </div>
-    </aside>
-  );
-}
 
 export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => void; heading?: 'h1' | 'h2' }) {
   const { login } = useAuth();
   const Heading = heading;
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [captcha, setCaptcha] = useState<Captcha | null>(null);
+  const [captchaAnswer, setCaptchaAnswer] = useState('');
+  const [captchaLoading, setCaptchaLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [capsLock, setCapsLock] = useState(false);
   const errorId = useId();
+  const captchaId = useId();
+
+  const refreshCaptcha = useCallback(async () => {
+    setCaptchaLoading(true);
+    try {
+      setCaptcha(await getCaptcha());
+      setCaptchaAnswer('');
+    } catch (requestError) {
+      setError(describeError(requestError));
+    } finally {
+      setCaptchaLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshCaptcha();
+  }, [refreshCaptcha]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!username.trim() || !password) {
-      setError('请输入用户名和密码');
+    if (!username.trim() || !password || !captchaAnswer.trim()) {
+      setError('请填写所有字段');
+      return;
+    }
+    if (!captcha) {
+      setError('验证码尚未加载，请刷新后重试');
       return;
     }
     setBusy(true);
     setError('');
     try {
-      await login(username.trim(), password);
+      await login(username.trim(), password, captcha.id, captchaAnswer.trim());
       onSuccess?.();
     } catch (requestError) {
       setError(describeError(requestError));
+      void refreshCaptcha();
     } finally {
       setBusy(false);
     }
   }
 
-  function clearError() {
-    if (error) setError('');
-  }
-
   return (
-    <form className="flex flex-col gap-5" onSubmit={submit} noValidate>
-      <div>
-        <div className="inline-flex items-center gap-2 rounded-full border border-confirm/30 bg-confirm/10 px-3 py-1 text-xs font-medium text-link"><ShieldCheck aria-hidden="true" className="h-3.5 w-3.5" />安全管理入口</div>
-        <Heading className="mt-4 text-2xl font-bold tracking-tight text-ink">欢迎回来</Heading>
-        <p className="mt-2 text-sm leading-6 text-ink-dim">登录管理控制台，继续你的会议与协作工作。</p>
-      </div>
+    <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
+      <Heading className="sr-only">登录</Heading>
       <Field label="用户名">
-        <span className="relative block">
-          <UserRound aria-hidden="true" className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-ink-faint" />
-          <input
-            className={`${inputClass} pl-10`}
-            value={username}
-            autoComplete="username"
-            autoCapitalize="none"
-            spellCheck={false}
-            maxLength={32}
-            placeholder="请输入管理账号"
+        <input
+          className={`${inputClass} h-12 bg-panel text-[15px]`}
+          value={username}
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={32}
+          placeholder="用户名"
+          disabled={busy}
+          required
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
+          data-autofocus
+          onChange={(event) => { setUsername(event.target.value); setError(''); }}
+        />
+      </Field>
+      <div className="flex flex-col gap-2">
+        <Field label="密码">
+          <PasswordInput
+            className="h-12 bg-panel text-[15px]"
+            autoComplete="current-password"
+            value={password}
+            maxLength={128}
+            placeholder="密码"
             disabled={busy}
             required
             aria-invalid={Boolean(error)}
             aria-describedby={error ? errorId : undefined}
-            data-autofocus
-            onChange={(event) => { setUsername(event.target.value); clearError(); }}
+            onKeyDown={(event) => setCapsLock(event.getModifierState('CapsLock'))}
+            onKeyUp={(event) => setCapsLock(event.getModifierState('CapsLock'))}
+            onChange={(event) => { setPassword(event.target.value); setError(''); }}
           />
-        </span>
-      </Field>
-      <div className="flex flex-col gap-2">
-        <Field label="密码">
-          <span className="relative block">
-            <LockKeyhole aria-hidden="true" className="pointer-events-none absolute left-3.5 top-3.5 z-10 h-4 w-4 text-ink-faint" />
-            <PasswordInput
-              className="pl-10"
-              autoComplete="current-password"
-              value={password}
-              maxLength={128}
-              placeholder="请输入账号密码"
-              disabled={busy}
-              required
-              aria-invalid={Boolean(error)}
-              aria-describedby={error ? errorId : undefined}
-              onKeyDown={(event) => setCapsLock(event.getModifierState('CapsLock'))}
-              onKeyUp={(event) => setCapsLock(event.getModifierState('CapsLock'))}
-              onChange={(event) => { setPassword(event.target.value); clearError(); }}
-            />
-          </span>
         </Field>
-        <div className="flex min-h-4 items-center justify-between gap-3 text-xs">
-          <span className={capsLock ? 'text-warn-ink' : 'text-ink-faint'}>{capsLock ? '大写锁定已开启' : '支持密码管理器与粘贴'}</span>
-          <span className="text-ink-faint">忘记密码请联系管理员</span>
+        {capsLock ? <p className="text-xs text-warn-ink">大写锁定已开启</p> : null}
+      </div>
+      <div className="flex flex-col gap-2">
+        <label htmlFor={captchaId} className="text-sm font-medium leading-5 text-ink-dim">验证码</label>
+        <div className="flex gap-2">
+          <input
+            id={captchaId}
+            className={`${inputClass} h-12 min-w-0 flex-1 bg-panel font-mono text-base uppercase tracking-[0.18em]`}
+            value={captchaAnswer}
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            maxLength={5}
+            placeholder="5 位字符"
+            disabled={busy || captchaLoading}
+            required
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? errorId : undefined}
+            onChange={(event) => { setCaptchaAnswer(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')); setError(''); }}
+          />
+          <button
+            type="button"
+            className="relative h-12 w-36 shrink-0 cursor-pointer overflow-hidden rounded-xl border border-line bg-panel-2 outline-none transition hover:border-focus focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait disabled:opacity-60"
+            onClick={() => { setError(''); void refreshCaptcha(); }}
+            disabled={captchaLoading || busy}
+            aria-label="点击刷新验证码"
+            title="点击刷新验证码"
+          >
+            {captcha ? <img className="h-full w-full" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(captcha.svg)}`} alt="验证码" /> : null}
+          </button>
         </div>
       </div>
       <div id={errorId}><ErrorText>{error}</ErrorText></div>
-      <Button type="submit" variant="confirm" size="md" className="h-12 w-full" busy={busy} icon={<LogIn aria-hidden="true" className="h-4 w-4" />}>
-        {busy ? '正在安全登录…' : '登录管理控制台'}
+      <Button type="submit" variant="confirm" size="md" className="h-12 w-full" busy={busy} disabled={!captcha || captchaLoading}>
+        {busy ? '登录中…' : '登录'}
       </Button>
-      <p className="flex items-start justify-center gap-1.5 text-center text-xs leading-5 text-ink-faint"><CheckCircle2 aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />登录会话仅保存在当前标签页，关闭标签页后清除</p>
     </form>
   );
 }

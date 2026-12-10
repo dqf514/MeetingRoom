@@ -6,7 +6,7 @@ export function hostAccountLabel(user: User): string {
   return `${user.display_name} · ${user.username}`;
 }
 
-export function HostAccountInput({ users, value, onChange, placeholder = '搜索并选择已有用户' }: { users: User[]; value: string; onChange: (userId: string) => void; placeholder?: string }) {
+export function HostAccountInput({ users, value, onChange, placeholder = '搜索并选择已有用户', className = '' }: { users: User[]; value: string; onChange: (userId: string) => void; placeholder?: string; className?: string }) {
   const listId = useId();
   const selected = users.find((user) => user.id === value);
   const [query, setQuery] = useState('');
@@ -18,7 +18,7 @@ export function HostAccountInput({ users, value, onChange, placeholder = '搜索
   return (
     <>
       <input
-        className={inputClass}
+        className={`${inputClass} ${className}`}
         value={query}
         list={listId}
         autoComplete="off"

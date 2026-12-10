@@ -24,6 +24,7 @@ class MeetingOut(BaseModel):
     password_required: bool
     recording_active: bool
     screen_share_enabled: bool
+    annotation_enabled: bool
     recording_enabled: bool
     max_participants: int
     room_name: str
@@ -151,6 +152,18 @@ class ChatFileCreate(BaseModel):
     file_name: str = Field(min_length=1, max_length=255)
     mime_type: str = Field(default="application/octet-stream", max_length=128)
     content_base64: str = Field(min_length=4)
+
+
+class AnnotationCreate(BaseModel):
+    kind: Literal["pen", "rect", "ellipse", "text"]
+    color: str = Field(default="#ef4444", min_length=4, max_length=7)
+    width: int = Field(default=4, ge=1, le=30)
+    points: list[list[float]] = Field(default_factory=list, max_length=500)
+    text: str = Field(default="", max_length=500)
+
+
+class AnnotationSettings(BaseModel):
+    enabled: bool
 
 
 class PollCreate(BaseModel):
@@ -308,9 +321,17 @@ class UserOut(BaseModel):
     last_login_at: OptionalUtcDatetime
 
 
+class CaptchaOut(BaseModel):
+    id: str
+    svg: str
+    expires_in: int
+
+
 class LoginRequest(BaseModel):
     username: str = Field(min_length=3, max_length=32)
     password: str = Field(min_length=8, max_length=128)
+    captcha_id: str = Field(min_length=16, max_length=64)
+    captcha_answer: str = Field(min_length=5, max_length=5)
 
 
 class LoginResponse(BaseModel):

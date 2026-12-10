@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { listMeetingActivities } from '../api/endpoints';
 import type { MeetingActivity } from '../api/types';
 import { useAuth } from '../components/AuthProvider';
+import { AttachmentView } from '../components/AttachmentView';
 import { usePageTitle } from '../components/PageTitle';
 import { Button, EmptyHint, ErrorText, Field, Panel, inputClass, tableClass, tdClass, thClass } from '../components/ui';
 import { describeError } from '../lib/errors';
@@ -16,6 +17,7 @@ function activityView(activity: MeetingActivity): { title: string; detail: strin
     case 'chat_file': return { title: '分享会议文件', detail: `${payload.file_name ?? '文件'} · ${formatBytes(payload.file_size as number | null)}` };
     case 'poll': return { title: '发起投票', detail: `${payload.question ?? ''}（${(payload.options as string[] | undefined)?.join(' / ') ?? ''}）` };
     case 'poll_vote': return { title: '参与投票', detail: `选择了选项 ${Number(payload.option_index ?? 0) + 1}` };
+    case 'annotation': return { title: '共享画面标记', detail: String(payload.text || payload.annotation_kind || 'Mark 标记') };
     case 'checkin': return { title: '发起签到点名', detail: `截止时间：${formatDateTime(payload.deadline as string)}` };
     case 'checkin_response': return { title: '完成签到', detail: '签到已记录' };
     default: return { title: activity.kind, detail: '' };
@@ -64,7 +66,7 @@ export default function MinutesPage() {
           <div className="overflow-x-auto"><table className={tableClass}><thead><tr><th className={thClass}>时间</th><th className={thClass}>类型</th><th className={thClass}>成员</th><th className={thClass}>活动内容</th></tr></thead><tbody>{items.map((activity) => {
             const view = activityView(activity);
             const Icon = activity.kind.startsWith('chat') ? MessageSquare : activity.kind.startsWith('poll') ? Vote : activity.kind.startsWith('checkin') ? UserCheck : BarChart3;
-            return <tr key={activity.id}><td className={`${tdClass} text-ink-dim`}>{formatDateTime(activity.created_at)}</td><td className={tdClass}><span className="inline-flex items-center gap-2"><Icon aria-hidden="true" className="h-4 w-4 text-link" />{view.title}</span></td><td className={tdClass}>{activity.actor_name || '系统'}</td><td className={`${tdClass} max-w-xl whitespace-normal break-words text-ink-dim`}>{view.detail}</td></tr>;
+            return <tr key={activity.id}><td className={`${tdClass} text-ink-dim`}>{formatDateTime(activity.created_at)}</td><td className={tdClass}><span className="inline-flex items-center gap-2"><Icon aria-hidden="true" className="h-4 w-4 text-link" />{view.title}</span></td><td className={tdClass}>{activity.actor_name || '系统'}</td><td className={`${tdClass} max-w-xl whitespace-normal break-words text-ink-dim`}>{view.detail}<AttachmentView activity={activity} /></td></tr>;
           })}</tbody></table></div>
         )}
       </Panel>

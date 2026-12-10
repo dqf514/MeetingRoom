@@ -50,6 +50,12 @@ export const MEETING_CONNECT_OPTIONS: RoomConnectOptions = {
   websocketTimeout: 15000,
 };
 
+export const SCREEN_SHARE_CAPTURE_OPTIONS = {
+  audio: true,
+  video: { displaySurface: 'window' as const },
+  selfBrowserSurface: 'exclude' as const,
+};
+
 export const SCREEN_SHARE_PUBLISH_OPTIONS = {
   audioPreset: { maxBitrate: 48000, priority: 'high' as const },
   dtx: false,

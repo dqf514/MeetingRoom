@@ -9,7 +9,7 @@ type AuthContextValue = {
   user: User | null;
   token: string;
   loading: boolean;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, captchaId: string, captchaAnswer: string) => Promise<void>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
 };
@@ -55,8 +55,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, expire);
   }, []);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const next = await loginRequest(username, password);
+  const login = useCallback(async (username: string, password: string, captchaId: string, captchaAnswer: string) => {
+    const next = await loginRequest(username, password, captchaId, captchaAnswer);
     setAuthSession(next);
     setSession(next);
   }, []);

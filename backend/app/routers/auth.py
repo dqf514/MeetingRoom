@@ -4,12 +4,13 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.orm import Session
 
+from ..captcha import consume_captcha, issue_captcha
 from ..config import get_settings
 from ..db import get_db
 from ..deps import Auth, session_token_hash, user_auth
 from ..errors import AppError
 from ..models import AuthSession, User, utcnow
-from ..schemas import LoginRequest, LoginResponse, PasswordChange, UserOut
+from ..schemas import CaptchaOut, LoginRequest, LoginResponse, PasswordChange, UserOut
 from ..security import client_ip, hash_secret, rate_limiter, verify_secret
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -28,8 +29,17 @@ def user_out(user: User) -> UserOut:
     )
 
 
+@router.get("/captcha", response_model=CaptchaOut)
+async def captcha(request: Request):
+    if not rate_limiter.allow(f"captcha:{client_ip(request)}", 30, 60):
+        raise AppError("too_many_attempts", "验证码刷新过于频繁，请稍后再试", 429)
+    return issue_captcha()
+
+
 @router.post("/login", response_model=LoginResponse)
 async def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    if not consume_captcha(payload.captcha_id, payload.captcha_answer):
+        raise AppError("invalid_captcha", "验证码不正确或已过期，请重新输入", 400)
     username = payload.username.strip().lower()
     key = f"login:{client_ip(request)}:{username}"
     if not rate_limiter.allow(key, 8, 60):

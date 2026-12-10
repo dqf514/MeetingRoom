@@ -2,6 +2,9 @@ import { ApiError, apiRequest } from './client';
 import type {
   ApiKeyCreated,
   ApiKeyInfo,
+  Captcha,
+  Annotation,
+  AnnotationInput,
   ChatMessage,
   CollaborationState,
   Health,
@@ -21,8 +24,15 @@ import type {
   WebhookSubscription,
 } from './types';
 
-export function login(username: string, password: string): Promise<LoginResponse> {
-  return apiRequest<LoginResponse>('/auth/login', { method: 'POST', body: { username, password } });
+export function getCaptcha(): Promise<Captcha> {
+  return apiRequest<Captcha>('/auth/captcha');
+}
+
+export function login(username: string, password: string, captchaId: string, captchaAnswer: string): Promise<LoginResponse> {
+  return apiRequest<LoginResponse>('/auth/login', {
+    method: 'POST',
+    body: { username, password, captcha_id: captchaId, captcha_answer: captchaAnswer },
+  });
 }
 
 export function getCurrentUser(token: string): Promise<User> {
@@ -165,6 +175,34 @@ export function acceptMicrophoneInvitation(code: string, identity: string, invit
 }
 
 /* ------------------------------------------------------------ collaboration */
+
+export function startAnnotationSession(code: string, participantToken: string): Promise<{ owner_identity: string }> {
+  return apiRequest<{ owner_identity: string }>(`/meetings/${encodeURIComponent(code)}/annotations/session`, { method: 'POST', participantToken });
+}
+
+export function endAnnotationSession(code: string, participantToken: string): Promise<{ ok: boolean }> {
+  return apiRequest<{ ok: boolean }>(`/meetings/${encodeURIComponent(code)}/annotations/session`, { method: 'DELETE', participantToken });
+}
+
+export function listAnnotations(code: string, participantToken: string): Promise<{ items: Annotation[] }> {
+  return apiRequest<{ items: Annotation[] }>(`/meetings/${encodeURIComponent(code)}/annotations`, { participantToken });
+}
+
+export function createAnnotation(code: string, participantToken: string, payload: AnnotationInput): Promise<Annotation> {
+  return apiRequest<Annotation>(`/meetings/${encodeURIComponent(code)}/annotations`, { method: 'POST', participantToken, body: payload });
+}
+
+export function deleteAnnotation(code: string, participantToken: string, annotationId: string): Promise<{ ok: boolean }> {
+  return apiRequest<{ ok: boolean }>(`/meetings/${encodeURIComponent(code)}/annotations/${encodeURIComponent(annotationId)}`, { method: 'DELETE', participantToken });
+}
+
+export function clearAnnotations(code: string, hostToken: string): Promise<{ ok: boolean }> {
+  return apiRequest<{ ok: boolean }>(`/meetings/${encodeURIComponent(code)}/annotations`, { method: 'DELETE', hostToken });
+}
+
+export function updateAnnotationSettings(code: string, hostToken: string, enabled: boolean): Promise<{ enabled: boolean }> {
+  return apiRequest<{ enabled: boolean }>(`/meetings/${encodeURIComponent(code)}/annotations/settings`, { method: 'PUT', hostToken, body: { enabled } });
+}
 
 export function listChat(code: string, participantToken: string, afterId?: string): Promise<{ items: ChatMessage[] }> {
   return apiRequest<{ items: ChatMessage[] }>(`/meetings/${encodeURIComponent(code)}/chat`, { participantToken, query: { after_id: afterId || undefined } });

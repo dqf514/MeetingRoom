@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { listMeetingActivities, listMeetingRecordings, listMeetings, listUserOptions } from '../api/endpoints';
 import type { Meeting, MeetingActivity, Recording, User } from '../api/types';
 import { useAuth } from '../components/AuthProvider';
+import { AttachmentView } from '../components/AttachmentView';
 import { MeetingSettingsDialog } from '../components/MeetingSettingsDialog';
 import { usePageTitle } from '../components/PageTitle';
 import { Badge, Button, CopyButton, EmptyHint, ErrorText, Field, Loading, Panel, inputClass } from '../components/ui';
@@ -19,6 +20,7 @@ function activityText(activity: MeetingActivity): string {
   if (activity.kind === 'chat' || activity.kind === 'chat_file') return String(payload.content ?? payload.file_name ?? '');
   if (activity.kind === 'poll') return String(payload.question ?? '发起投票');
   if (activity.kind === 'poll_vote') return `选择选项 ${Number(payload.option_index ?? 0) + 1}`;
+  if (activity.kind === 'annotation') return `添加共享画面标记（${String(payload.annotation_kind ?? 'Mark')}）`;
   if (activity.kind === 'checkin') return '发起签到点名';
   if (activity.kind === 'checkin_response') return '完成签到';
   return activity.kind;
@@ -127,7 +129,7 @@ export default function MeetingHistoryPage() {
                 {recordings.length === 0 ? <p className="mt-3 rounded-xl border border-dashed border-line p-4 text-sm text-ink-dim">暂无录制文件</p> : <div className="mt-3 flex flex-col gap-2">{recordings.map((recording) => { const recordingMeta = recordingStatusMeta(recording.status); return <article key={recording.id} className="flex items-center gap-3 rounded-xl border border-line bg-panel p-3"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><Badge tone={recordingMeta.tone}>{recordingMeta.label}</Badge><span className="text-xs text-ink-dim">{formatDuration(recording.duration_sec)} · {formatBytes(recording.size_bytes)}</span></div><p className="mt-1 text-xs text-ink-faint">{formatDateTime(recording.started_at)}</p></div><Button size="xs" variant="go" icon={<Eye aria-hidden="true" className="h-4 w-4" />} onClick={() => navigate(`/recordings/${recording.id}`, { state: { hostToken: resolveHostToken(meeting.meeting_code) } })}>查看</Button></article>; })}</div>}
               </section>
               <section><h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><FileText aria-hidden="true" className="h-4 w-4 text-link" />活动记录<span className="text-xs font-normal text-ink-faint">{activities.length} 条</span></h3>
-                {activities.length === 0 ? <p className="mt-3 rounded-xl border border-dashed border-line p-4 text-sm text-ink-dim">暂无聊天、投票或签到记录</p> : <div className="mt-3 max-h-96 flex flex-col gap-2 overflow-y-auto pr-1">{activities.map((activity) => { const Icon = activity.kind.startsWith('chat') ? MessageSquare : activity.kind.startsWith('poll') ? Vote : activity.kind.startsWith('checkin') ? UserCheck : BarChart3; return <article key={activity.id} className="flex gap-3 rounded-xl border border-line bg-panel p-3"><Icon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-link" /><div className="min-w-0 flex-1"><p className="text-sm text-ink">{activity.actor_name || '系统'}<span className="ml-2 text-xs text-ink-dim">{activityText(activity)}</span></p><p className="mt-1 text-xs text-ink-faint">{formatDateTime(activity.created_at)}</p></div></article>; })}</div>}
+                {activities.length === 0 ? <p className="mt-3 rounded-xl border border-dashed border-line p-4 text-sm text-ink-dim">暂无聊天、投票或签到记录</p> : <div className="mt-3 max-h-96 flex flex-col gap-2 overflow-y-auto pr-1">{activities.map((activity) => { const Icon = activity.kind.startsWith('chat') ? MessageSquare : activity.kind.startsWith('poll') ? Vote : activity.kind.startsWith('checkin') ? UserCheck : BarChart3; return <article key={activity.id} className="flex gap-3 rounded-xl border border-line bg-panel p-3"><Icon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-link" /><div className="min-w-0 flex-1"><p className="text-sm text-ink">{activity.actor_name || '系统'}<span className="ml-2 text-xs text-ink-dim">{activityText(activity)}</span></p><p className="mt-1 text-xs text-ink-faint">{formatDateTime(activity.created_at)}</p><AttachmentView activity={activity} /></div></article>; })}</div>}
               </section>
             </>}
           </div> : null}

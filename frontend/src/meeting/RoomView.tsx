@@ -4,7 +4,6 @@ import {
   MicOff,
   MonitorUp,
   PhoneOff,
-  Square,
   Users,
   Video,
   Vote,
@@ -35,13 +34,14 @@ import { useAuth } from '../components/AuthProvider';
 import { describeError } from '../lib/errors';
 import { formatDuration } from '../lib/format';
 import { clearHostToken, getKnownPassword, resolveHostToken } from '../lib/storage';
-import { getMediaAccessIssue, MEETING_CONNECT_OPTIONS, MEETING_ROOM_OPTIONS, SCREEN_SHARE_PUBLISH_OPTIONS } from './mediaPolicy';
+import { getMediaAccessIssue, MEETING_CONNECT_OPTIONS, MEETING_ROOM_OPTIONS, SCREEN_SHARE_CAPTURE_OPTIONS, SCREEN_SHARE_PUBLISH_OPTIONS } from './mediaPolicy';
 import { HostTransferButton, HostTransferListener, MicrophoneInvitationListener, MicrophoneInviteButton, transferHostToParticipant } from './mediaPermissions';
 import { ChatPanel } from './ChatPanel';
 import { CollaborationPanel } from './CollaborationPanel';
 import { CollaborationPrompts } from './CollaborationPrompts';
 import { isRecordingLive, useRecording } from './useRecording';
 import { useUnreadActivity } from './useUnreadActivity';
+import { AnnotationSessionPrompt, ScreenShareView } from './ScreenShareView';
 
 type Props = {
   code: string;
@@ -54,7 +54,9 @@ type Props = {
   initialVideo: boolean;
 };
 
-const LAYOUT_OPTIONS = [
+type ViewLayout = 'grid' | 'speaker' | 'single-speaker';
+
+const VIEW_OPTIONS: { value: ViewLayout; label: string }[] = [
   { value: 'grid', label: '网格' },
   { value: 'speaker', label: '演讲者' },
   { value: 'single-speaker', label: '单画面' },
@@ -137,7 +139,7 @@ function RecordingNotice({ active }: { active: boolean }) {
   );
 }
 
-function Stage() {
+function Stage({ code, join, meeting, hostToken, onMeetingChange, layout, onSessionEnd }: { code: string; join: JoinResponse; meeting: Meeting; hostToken: string; onMeetingChange: (meeting: Meeting) => void; layout: ViewLayout; onSessionEnd: (snapshot: string) => void }) {
   const participants = useParticipants();
   const tracks = useTracks([Track.Source.Camera, Track.Source.ScreenShare, Track.Source.ScreenShareAudio]);
   const screenShare = useMemo(() => tracks.find((track) => track.source === Track.Source.ScreenShare && track.publication?.track), [tracks]);
@@ -151,8 +153,8 @@ function Stage() {
   if (screenShare) {
     return (
       <div className="flex h-full min-h-0 flex-col gap-2 p-2 md:flex-row">
-        <div className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-line bg-panel"><ParticipantTile trackRef={screenShare} className="h-full w-full" /></div>
-        {visibleCount > 0 ? (
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-line bg-panel"><ScreenShareView key={screenShare.publication?.trackSid ?? screenShare.participant.identity} trackRef={screenShare} code={code} join={join} meeting={meeting} hostToken={hostToken} onMeetingChange={onMeetingChange} onSessionEnd={onSessionEnd} /></div>
+        {layout !== 'single-speaker' && visibleCount > 0 ? (
           <div className="flex max-h-32 shrink-0 gap-2 overflow-x-auto md:max-h-none md:w-44 md:flex-col md:overflow-y-auto xl:w-56">
             {cameras.map((reference) => (
               <div key={`${reference.participant.identity}-${reference.source}`} className="aspect-video w-36 shrink-0 overflow-hidden rounded-xl border border-line bg-panel md:w-full"><ParticipantTile trackRef={reference} className="h-full w-full" /></div>
@@ -160,6 +162,27 @@ function Stage() {
             {audioOnly.map((participant) => <AudioParticipantCard key={participant.identity} participant={participant} compact />)}
           </div>
         ) : null}
+      </div>
+    );
+  }
+
+  if (layout !== 'grid' && visibleCount > 0) {
+    const primaryCamera = cameras.find((track) => track.participant.isSpeaking) ?? cameras[0];
+    const primaryAudio = primaryCamera ? undefined : audioOnly.find((participant) => participant.isSpeaking) ?? audioOnly[0];
+    const primaryIdentity = primaryCamera?.participant.identity ?? primaryAudio?.identity;
+    const secondaryCameras = primaryCamera ? cameras.filter((track) => track !== primaryCamera) : cameras;
+    const secondaryAudio = audioOnly.filter((participant) => participant.identity !== primaryIdentity);
+    const primaryTile = primaryCamera ? <ParticipantTile trackRef={primaryCamera} className="h-full w-full" /> : primaryAudio ? <div className="h-full [&>div]:h-full"><AudioParticipantCard participant={primaryAudio} /></div> : null;
+    if (layout === 'single-speaker') {
+      return <div className="h-full min-h-0 overflow-hidden rounded-xl border border-line bg-panel p-2">{primaryTile}</div>;
+    }
+    return (
+      <div className="flex h-full min-h-0 flex-col gap-2 p-2 md:flex-row">
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-xl border border-line bg-panel">{primaryTile}</div>
+        {secondaryCameras.length + secondaryAudio.length > 0 ? <div className="flex max-h-32 shrink-0 gap-2 overflow-x-auto md:max-h-none md:w-44 md:flex-col md:overflow-y-auto xl:w-56">
+          {secondaryCameras.map((reference) => <div key={`${reference.participant.identity}-${reference.source}`} className="aspect-video w-36 shrink-0 overflow-hidden rounded-xl border border-line bg-panel md:w-full"><ParticipantTile trackRef={reference} className="h-full w-full" /></div>)}
+          {secondaryAudio.map((participant) => <AudioParticipantCard key={participant.identity} participant={participant} compact />)}
+        </div> : null}
       </div>
     );
   }
@@ -262,10 +285,10 @@ function ControlBar({
   const participants = useParticipants();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [layout, setLayout] = useState('grid');
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmTransfer, setConfirmTransfer] = useState(false);
+  const [confirmStopRecording, setConfirmStopRecording] = useState(false);
   const [transferIdentity, setTransferIdentity] = useState('');
 
   const currentRole = parseRole(localParticipant?.metadata) || join.participant.role;
@@ -306,7 +329,7 @@ function ControlBar({
 
   const toggleScreen = useCallback(async () => {
     try {
-      await localParticipant?.setScreenShareEnabled(!isScreenShareEnabled, { audio: true }, SCREEN_SHARE_PUBLISH_OPTIONS);
+      await localParticipant?.setScreenShareEnabled(!isScreenShareEnabled, SCREEN_SHARE_CAPTURE_OPTIONS, SCREEN_SHARE_PUBLISH_OPTIONS);
     } catch (err) {
       setError(describeError(err));
     }
@@ -432,23 +455,11 @@ function ControlBar({
                 disabled={!hostToken}
                 aria-label={`停止录制，已录制 ${formatDuration(recording.elapsed)}`}
                 title={hostToken ? `停止并保存录制 · ${formatDuration(recording.elapsed)}` : '正在同步主持人凭据'}
-                icon={<Square className="h-8 w-8 shrink-0 fill-current" />}
-                onClick={() => void recording.stop()}
+                icon={<span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-danger shadow-sm"><span className="h-3 w-3 rounded-[2px] bg-white" /></span>}
+                onClick={() => setConfirmStopRecording(true)}
               />
             ) : (
               <>
-                <select
-                  className="h-10 rounded-xl border border-line bg-bg px-3 text-sm text-ink outline-none focus:border-focus"
-                  value={layout}
-                  onChange={(e) => setLayout(e.target.value)}
-                  aria-label="录制布局"
-                >
-                  {LAYOUT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
                 <Button
                   variant="ghost"
                   className="h-12 w-12 px-0 !text-danger-soft hover:bg-danger/10 hover:text-danger-soft"
@@ -456,8 +467,8 @@ function ControlBar({
                   disabled={!hostToken}
                   aria-label="开始录制"
                   title={hostToken ? '开始会议录制' : '正在同步主持人凭据'}
-                  icon={<Circle className="h-8 w-8 shrink-0 fill-current" />}
-                  onClick={() => void recording.start(layout)}
+                  icon={<span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line/80 bg-white shadow-sm"><span className="h-3 w-3 rounded-full bg-danger" /></span>}
+                  onClick={() => void recording.start()}
                 />
               </>
             )}
@@ -494,13 +505,7 @@ function ControlBar({
           >
             参会者 {participants.length}
           </Button>
-          <Button
-            variant="subtle"
-            icon={<PhoneOff className="h-4 w-4" />}
-            onClick={requestLeave}
-          >
-            离开
-          </Button>
+          <Button variant="danger" onClick={requestLeave}>离开</Button>
         </div>
       </div>
 
@@ -530,6 +535,19 @@ function ControlBar({
         onCancel={() => setConfirmLeave(false)}
       />
       <ConfirmDialog
+        open={confirmStopRecording}
+        title="停止录制"
+        message="停止后将保存当前录制文件。确认停止录制？"
+        confirmText="停止录制"
+        variant="danger"
+        busy={recording.busy}
+        onConfirm={() => {
+          setConfirmStopRecording(false);
+          void recording.stop();
+        }}
+        onCancel={() => setConfirmStopRecording(false)}
+      />
+      <ConfirmDialog
         open={confirmEnd}
         title="结束会议"
         message="结束后所有参会者将被移出会议，进行中的录制会停止并保存。确认结束？"
@@ -551,6 +569,11 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
   const [showChat, setShowChat] = useState(false);
   const [showCollaboration, setShowCollaboration] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [annotationSnapshot, setAnnotationSnapshot] = useState<string | null>(null);
+  const [viewLayout, setViewLayout] = useState<ViewLayout>(() => {
+    const saved = window.localStorage.getItem('meeting_view_layout');
+    return saved === 'speaker' || saved === 'single-speaker' ? saved : 'grid';
+  });
   const [disconnected, setDisconnected] = useState('');
   const [attempt, setAttempt] = useState(0);
   const { chatUnread, collaborationUnread, collaborationState } = useUnreadActivity(
@@ -648,13 +671,17 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
         <div className="hidden sm:block"><NetworkQualityBadge /></div>
         {meeting?.locked ? <Badge tone="warn">已锁定</Badge> : null}
         {meeting?.recording_active ? <Badge tone="danger"><Circle aria-hidden="true" className="h-2 w-2 fill-current" />正在录制</Badge> : null}
-        {meeting ? <div className="ml-auto hidden sm:block"><Button variant="subtle" size="sm" icon={<Link2 aria-hidden="true" className="h-4 w-4" />} onClick={() => setInviteOpen(true)}>会议邀请</Button></div> : null}
+        <div className="ml-auto flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-line bg-panel-2/50 p-1" role="group" aria-label="会议视图">
+          {VIEW_OPTIONS.map((option) => <button key={option.value} type="button" aria-pressed={viewLayout === option.value} className={`min-h-8 shrink-0 cursor-pointer rounded-lg border px-2.5 text-xs font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-focus ${viewLayout === option.value ? 'border-confirm bg-panel text-link shadow-sm' : 'border-transparent text-ink-dim hover:bg-panel hover:text-ink'}`} onClick={() => { setViewLayout(option.value); window.localStorage.setItem('meeting_view_layout', option.value); }}>{option.label}</button>)}
+        </div>
+        {meeting ? <div className="ml-2 hidden sm:block"><Button variant="subtle" size="sm" icon={<Link2 aria-hidden="true" className="h-4 w-4" />} onClick={() => setInviteOpen(true)}>邀请</Button></div> : null}
       </header>
       <RecordingNotice active={Boolean(meeting?.recording_active)} />
       <CollaborationPrompts code={code} join={join} poll={collaborationState.active_poll} checkin={collaborationState.active_checkin} suppressed={showCollaboration} />
+      <AnnotationSessionPrompt code={code} join={join} snapshot={annotationSnapshot} onClose={() => setAnnotationSnapshot(null)} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{unreadAnnouncement}</span>
       <div className="relative flex min-h-0 flex-1">
-        <div className="min-h-0 min-w-0 flex-1"><Stage /></div>
+        <div className="min-h-0 min-w-0 flex-1"><Stage code={code} join={join} meeting={meeting ?? join.meeting} hostToken={resolveHostToken(code)} onMeetingChange={onMeetingChange} layout={viewLayout} onSessionEnd={setAnnotationSnapshot} /></div>
         {showPanel || showChat || showCollaboration ? (
           <>
             <button type="button" tabIndex={-1} aria-label="关闭侧边面板" className="absolute inset-0 z-10 bg-black/50 md:hidden" onClick={() => { setShowPanel(false); setShowChat(false); setShowCollaboration(false); }} />

@@ -1,5 +1,6 @@
 import base64
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -20,7 +21,7 @@ os.environ["WEB_BASE_URL"] = "http://localhost:5173"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import lk, security, storage  # noqa: E402
+from app import captcha, lk, security, storage  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -36,6 +37,9 @@ def client(monkeypatch):
         return []
 
     async def fake_notify_collaboration(_room_name):
+        return None
+
+    async def fake_notify_annotations(_room_name):
         return None
 
     async def fake_end_room(_room_name):
@@ -63,6 +67,7 @@ def client(monkeypatch):
     monkeypatch.setattr(lk, "count_participants", fake_count_participants)
     monkeypatch.setattr(lk, "list_participants", fake_list_participants)
     monkeypatch.setattr(lk, "notify_collaboration_changed", fake_notify_collaboration)
+    monkeypatch.setattr(lk, "notify_annotations_changed", fake_notify_annotations)
     monkeypatch.setattr(lk, "end_room", fake_end_room)
     monkeypatch.setattr(lk, "allow_participant_microphone", fake_allow_microphone)
     monkeypatch.setattr(lk, "set_participant_role", fake_set_role)
@@ -76,6 +81,7 @@ def client(monkeypatch):
     monkeypatch.setattr(storage, "upload_bytes", lambda key, content, mime_type: None)
     security.rate_limiter._hits.clear()
     security.nonce_store._seen.clear()
+    captcha._challenges.clear()
 
     with TestClient(app) as test_client:
         yield test_client
@@ -83,7 +89,17 @@ def client(monkeypatch):
 
 @pytest.fixture()
 def staff_headers(client):
-    response = client.post("/api/v1/auth/login", json={"username": "admin", "password": "test-admin-password"})
+    challenge = client.get("/api/v1/auth/captcha").json()
+    answer = "".join(re.findall(r"<text[^>]*>([A-Z0-9])</text>", challenge["svg"]))
+    response = client.post(
+        "/api/v1/auth/login",
+        json={
+            "username": "admin",
+            "password": "test-admin-password",
+            "captcha_id": challenge["id"],
+            "captcha_answer": answer,
+        },
+    )
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['token']}"}
 

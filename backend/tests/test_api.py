@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 import secrets
 import time
 from datetime import datetime, timedelta
@@ -456,6 +457,48 @@ def test_poll_anonymity_abstention_and_named_results(client, staff_headers):
     named_view = client.get(f"/api/v1/meetings/{code}/collaboration", headers=host_participant_headers).json()["active_poll"]
     assert named_view["anonymous"] is False
     assert named_view["ballots"] == [{"identity": guest["participant"]["identity"], "name": "参会成员", "option_index": 0, "created_at": named_view["ballots"][0]["created_at"]}]
+
+
+def test_annotation_permissions_collaboration_and_clear(client, staff_headers, monkeypatch):
+    meeting = create_meeting_for(client, staff_headers)
+    host = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": "", "display_name": "主持人", "host_token": meeting["host_token"]},
+    ).json()
+    guest = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "共享成员"},
+    ).json()
+    code = meeting["meeting_code"]
+    headers = {"X-Participant-Token": guest["token"]}
+    annotation = {"kind": "pen", "color": "#2563eb", "width": 4, "points": [[0.1, 0.1], [0.5, 0.6]], "text": ""}
+    assert client.post(f"/api/v1/meetings/{code}/annotations", headers=headers, json=annotation).status_code == 403
+
+    enabled = client.put(f"/api/v1/meetings/{code}/annotations/settings", headers=host_headers(meeting), json={"enabled": True})
+    assert enabled.status_code == 200, enabled.text
+    assert enabled.json()["enabled"] is True
+    created = client.post(f"/api/v1/meetings/{code}/annotations", headers=headers, json=annotation)
+    assert created.status_code == 201, created.text
+    annotation_id = created.json()["id"]
+    assert created.json()["author_name"] == "共享成员"
+    listed = client.get(f"/api/v1/meetings/{code}/annotations", headers=headers)
+    assert len(listed.json()["items"]) == 1
+    assert client.delete(f"/api/v1/meetings/{code}/annotations/{annotation_id}", headers=headers).status_code == 200
+
+    assert client.post(f"/api/v1/meetings/{code}/annotations", headers=headers, json={**annotation, "points": [[2, 0.1], [0.5, 0.5]]}).status_code == 422
+    assert client.post(f"/api/v1/meetings/{code}/annotations", headers=headers, json=annotation).status_code == 201
+    assert client.delete(f"/api/v1/meetings/{code}/annotations", headers=host_headers(meeting)).status_code == 200
+    assert client.get(f"/api/v1/meetings/{code}/annotations", headers=headers).json()["items"] == []
+
+    assert client.put(f"/api/v1/meetings/{code}/annotations/settings", headers=host_headers(meeting), json={"enabled": False}).status_code == 200
+
+    async def presenter_online(_room):
+        return [SimpleNamespace(identity=guest["participant"]["identity"], tracks=[SimpleNamespace(source=3)])]
+
+    monkeypatch.setattr("app.routers.collaboration.lk.list_participants", presenter_online)
+    presenter_created = client.post(f"/api/v1/meetings/{code}/annotations", headers=headers, json=annotation)
+    assert presenter_created.status_code == 201, presenter_created.text
+    assert client.post(f"/api/v1/meetings/{code}/annotations", headers={"X-Participant-Token": host["token"]}, json=annotation).status_code == 403
 
 
 def test_locked_meeting_rejects_new_participants(client, staff_headers):
@@ -934,6 +977,22 @@ def test_admin_user_management_and_last_admin_protection(client, staff_headers):
     assert duplicate.json()["error"]["code"] == "username_exists"
 
 
+def test_login_captcha_is_required_and_single_use(client):
+    fields = captcha_fields(client)
+    fields["captcha_answer"] = "AAAAA" if fields["captcha_answer"] != "AAAAA" else "BBBBB"
+    payload = {"username": "admin", "password": "test-admin-password", **fields}
+    invalid = client.post("/api/v1/auth/login", json=payload)
+    assert invalid.status_code == 400
+    assert invalid.json()["error"]["code"] == "invalid_captcha"
+
+    fields = captcha_fields(client)
+    payload = {"username": "admin", "password": "test-admin-password", **fields}
+    assert client.post("/api/v1/auth/login", json=payload).status_code == 200
+    reused = client.post("/api/v1/auth/login", json=payload)
+    assert reused.status_code == 400
+    assert reused.json()["error"]["code"] == "invalid_captcha"
+
+
 def test_logout_and_password_change_revoke_sessions(client, staff_headers):
     created = client.post(
         "/api/v1/users",
@@ -952,9 +1011,9 @@ def test_logout_and_password_change_revoke_sessions(client, staff_headers):
     )
     assert changed.status_code == 200
     assert changed.json()["must_change_password"] is False
-    old_login = client.post("/api/v1/auth/login", json={"username": "password_user", "password": "initial-password"})
+    old_login = client.post("/api/v1/auth/login", json={"username": "password_user", "password": "initial-password", **captcha_fields(client)})
     assert old_login.status_code == 401
-    assert client.post("/api/v1/auth/login", json={"username": "password_user", "password": "changed-password"}).status_code == 200
+    assert client.post("/api/v1/auth/login", json={"username": "password_user", "password": "changed-password", **captcha_fields(client)}).status_code == 200
 
 
 def test_meeting_credentials_are_random_and_unique(client, staff_headers):
@@ -988,7 +1047,16 @@ def host_headers(meeting):
     return {"X-Host-Token": meeting["host_token"]}
 
 
+def captcha_fields(client):
+    response = client.get("/api/v1/auth/captcha")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    answer = "".join(re.findall(r"<text[^>]*>([A-Z0-9])</text>", payload["svg"]))
+    assert len(answer) == 5
+    return {"captcha_id": payload["id"], "captcha_answer": answer}
+
+
 def login_headers(client, username, password):
-    response = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    response = client.post("/api/v1/auth/login", json={"username": username, "password": password, **captcha_fields(client)})
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['token']}"}

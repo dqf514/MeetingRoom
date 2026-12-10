@@ -93,6 +93,8 @@ class Meeting(Base):
     status: Mapped[str] = mapped_column(String(16), default="scheduled", index=True)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
     screen_share_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    annotation_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    annotation_owner_identity: Mapped[str | None] = mapped_column(String(128), nullable=True)
     recording_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     recording_auto_started: Mapped[bool] = mapped_column(Boolean, default=False)
     max_participants: Mapped[int] = mapped_column(Integer, default=50)

@@ -2,11 +2,14 @@ import asyncio
 import base64
 import binascii
 import mimetypes
+import math
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, Request
+from livekit import api as lkapi
 from sqlalchemy.orm import Session
 
 from .. import lk, storage
@@ -18,6 +21,8 @@ from ..models import ChatMessage, Meeting, MeetingActivity, ParticipantSession, 
 from ..schemas import (
     ActivityListOut,
     ActivityOut,
+    AnnotationCreate,
+    AnnotationSettings,
     ChatCreate,
     ChatFileCreate,
     ChatListOut,
@@ -159,6 +164,126 @@ def checkin_state(db: Session, meeting: Meeting, participant: ParticipantContext
 @router.get("/collaboration", response_model=CollaborationStateOut)
 async def collaboration_state(meeting: Meeting = Depends(meeting_public), participant: ParticipantContext = Depends(current_participant), db: Session = Depends(get_db)):
     return CollaborationStateOut(active_poll=poll_state(db, meeting, participant), active_checkin=checkin_state(db, meeting, participant))
+
+
+async def notify_annotations_changed(meeting: Meeting) -> None:
+    try:
+        await lk.notify_annotations_changed(meeting.room_name)
+    except Exception:
+        return
+
+
+def annotation_out(activity: MeetingActivity) -> dict:
+    return {
+        "id": activity.id,
+        "kind": activity.payload["annotation_kind"],
+        "color": activity.payload["color"],
+        "width": activity.payload["width"],
+        "points": activity.payload["points"],
+        "text": activity.payload.get("text", ""),
+        "author_identity": activity.actor_identity,
+        "author_name": activity.actor_name,
+        "created_at": activity.created_at.isoformat(),
+    }
+
+
+async def is_screen_presenter(meeting: Meeting, identity: str) -> bool:
+    participants = await lk.list_participants(meeting.room_name)
+    participant = next((item for item in participants if item.identity == identity), None)
+    return bool(participant and any(track.source == lkapi.TrackSource.SCREEN_SHARE for track in participant.tracks))
+
+
+async def annotation_editor_allowed(meeting: Meeting, identity: str) -> bool:
+    return meeting.annotation_enabled or await is_screen_presenter(meeting, identity)
+
+
+@router.post("/annotations/session")
+async def start_annotation_session(meeting: Meeting = Depends(meeting_public), participant: ParticipantContext = Depends(current_participant), db: Session = Depends(get_db)):
+    if not await is_screen_presenter(meeting, participant.identity):
+        raise AppError("annotation_permission_denied", "仅当前共享者可开始标记会话", 403)
+    if meeting.annotation_owner_identity:
+        db.query(MeetingActivity).filter(MeetingActivity.meeting_id == meeting.id, MeetingActivity.kind == "annotation").delete(synchronize_session=False)
+    meeting.annotation_owner_identity = participant.identity
+    db.commit()
+    await notify_annotations_changed(meeting)
+    return {"owner_identity": participant.identity}
+
+
+@router.delete("/annotations/session")
+async def end_annotation_session(meeting: Meeting = Depends(meeting_public), participant: ParticipantContext = Depends(current_participant), db: Session = Depends(get_db)):
+    if meeting.annotation_owner_identity != participant.identity and meeting.host_identity != participant.identity:
+        raise AppError("annotation_permission_denied", "仅共享者或主持人可结束标记会话", 403)
+    db.query(MeetingActivity).filter(MeetingActivity.meeting_id == meeting.id, MeetingActivity.kind == "annotation").delete(synchronize_session=False)
+    meeting.annotation_owner_identity = None
+    db.commit()
+    await notify_annotations_changed(meeting)
+    return {"ok": True}
+
+
+@router.get("/annotations")
+async def list_annotations(meeting: Meeting = Depends(meeting_public), _participant: ParticipantContext = Depends(current_participant), db: Session = Depends(get_db)):
+    items = db.query(MeetingActivity).filter(MeetingActivity.meeting_id == meeting.id, MeetingActivity.kind == "annotation").order_by(MeetingActivity.created_at.asc()).all()
+    return {"items": [annotation_out(item) for item in items]}
+
+
+@router.post("/annotations", status_code=201)
+async def create_annotation(payload: AnnotationCreate, meeting: Meeting = Depends(meeting_public), participant: ParticipantContext = Depends(current_participant), db: Session = Depends(get_db)):
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", payload.color):
+        raise AppError("invalid_annotation", "标记颜色无效", 422)
+    if any(len(point) != 2 or not all(math.isfinite(value) and 0 <= value <= 1 for value in point) for point in payload.points):
+        raise AppError("invalid_annotation", "标记坐标无效", 422)
+    if (payload.kind == "pen" and len(payload.points) < 2) or (payload.kind in {"rect", "ellipse"} and len(payload.points) != 2) or (payload.kind == "text" and (len(payload.points) != 1 or not payload.text.strip())):
+        raise AppError("invalid_annotation", "标记内容不完整", 422)
+    if not await annotation_editor_allowed(meeting, participant.identity):
+        raise AppError("annotation_permission_denied", "仅共享者可在共享画面标记，主持人可开启共同标记", 403)
+    activity = MeetingActivity(
+        tenant_id=meeting.tenant_id,
+        meeting_id=meeting.id,
+        kind="annotation",
+        actor_identity=participant.identity,
+        actor_name=participant.name,
+        payload={
+            "annotation_kind": payload.kind,
+            "color": payload.color,
+            "width": payload.width,
+            "points": payload.points,
+            "text": payload.text.strip(),
+        },
+    )
+    db.add(activity)
+    db.commit()
+    await notify_annotations_changed(meeting)
+    return annotation_out(activity)
+
+
+@router.delete("/annotations/{annotation_id}")
+async def delete_annotation(annotation_id: str, meeting: Meeting = Depends(meeting_public), participant: ParticipantContext = Depends(current_participant), db: Session = Depends(get_db)):
+    activity = db.get(MeetingActivity, annotation_id)
+    if activity is None or activity.meeting_id != meeting.id or activity.kind != "annotation":
+        raise AppError("annotation_not_found", "标记不存在", 404)
+    if activity.actor_identity != participant.identity and meeting.host_identity != participant.identity:
+        raise AppError("annotation_permission_denied", "只能撤销自己的标记", 403)
+    db.delete(activity)
+    db.commit()
+    await notify_annotations_changed(meeting)
+    return {"ok": True}
+
+
+@router.delete("/annotations")
+async def clear_annotations(meeting: Meeting = Depends(meeting_admin), db: Session = Depends(get_db)):
+    db.query(MeetingActivity).filter(MeetingActivity.meeting_id == meeting.id, MeetingActivity.kind == "annotation").delete(synchronize_session=False)
+    meeting.annotation_owner_identity = None
+    db.commit()
+    await notify_annotations_changed(meeting)
+    return {"ok": True}
+
+
+@router.put("/annotations/settings")
+async def update_annotation_settings(payload: AnnotationSettings, meeting: Meeting = Depends(meeting_admin), db: Session = Depends(get_db)):
+    meeting.annotation_enabled = payload.enabled
+    db.commit()
+    await notify_annotations_changed(meeting)
+    return {"enabled": meeting.annotation_enabled}
 
 
 @router.get("/chat", response_model=ChatListOut)
@@ -315,7 +440,13 @@ async def meeting_activities(meeting: Meeting = Depends(meeting_admin), db: Sess
             kind="chat_file" if item.kind == "file" else "chat",
             actor_identity=item.author_identity,
             actor_name=item.author_name,
-            payload={"content": item.content, "file_name": item.file_name, "file_size": item.file_size},
+            payload={
+                "content": item.content,
+                "file_name": item.file_name,
+                "file_size": item.file_size,
+                "mime_type": item.mime_type,
+                "download_url": storage.presign_download(item.file_key, get_settings().download_url_ttl_seconds) if item.file_key else None,
+            },
             created_at=item.created_at,
         )
         for item in db.query(ChatMessage).filter(ChatMessage.meeting_id == meeting.id).all()

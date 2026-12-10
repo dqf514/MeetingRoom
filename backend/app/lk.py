@@ -146,6 +146,18 @@ async def notify_collaboration_changed(room_name: str) -> None:
         )
 
 
+async def notify_annotations_changed(room_name: str) -> None:
+    async with _client() as client:
+        await client.room.send_data(
+            lkapi.SendDataRequest(
+                room=room_name,
+                data=json.dumps({"type": "annotations_changed"}).encode(),
+                kind=lkapi.DataPacket.Kind.RELIABLE,
+                topic="meeting-annotations",
+            )
+        )
+
+
 async def list_participants(room_name: str) -> list[lkapi.ParticipantInfo]:
     async with _client() as client:
         response = await client.room.list_participants(lkapi.ListParticipantsRequest(room=room_name))

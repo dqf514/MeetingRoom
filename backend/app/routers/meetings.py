@@ -71,6 +71,7 @@ def meeting_out(meeting: Meeting, db: Session | None = None) -> MeetingOut:
         password_required=bool(meeting.password_hash),
         recording_active=recording_active,
         screen_share_enabled=meeting.screen_share_enabled,
+        annotation_enabled=meeting.annotation_enabled,
         recording_enabled=meeting.recording_enabled,
         max_participants=meeting.max_participants,
         room_name=meeting.room_name,
