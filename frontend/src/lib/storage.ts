@@ -159,3 +159,14 @@ export function getKnownPassword(code: string): string {
 export function setKnownPassword(code: string, password: string): void {
   safeSet(window.sessionStorage, passwordKey(code), password);
 }
+
+
+const CLIENT_ID_KEY = 'mc_client_id';
+
+export function getClientId(): string {
+  const existing = safeGet(window.localStorage, CLIENT_ID_KEY);
+  if (existing && /^[A-Za-z0-9_-]{16,64}$/.test(existing)) return existing;
+  const value = globalThis.crypto?.randomUUID?.().replaceAll('-', '') ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+  safeSet(window.localStorage, CLIENT_ID_KEY, value);
+  return value;
+}

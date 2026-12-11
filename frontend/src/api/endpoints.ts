@@ -123,7 +123,7 @@ export function getMeeting(code: string): Promise<Meeting> {
 
 export function joinMeeting(
   code: string,
-  payload: { password: string; display_name: string; client?: string; host_token?: string },
+  payload: { password: string; display_name: string; client?: string; client_id?: string; host_token?: string },
   accessCode = '',
 ): Promise<JoinResponse> {
   return apiRequest<JoinResponse>(`/meetings/${encodeURIComponent(code)}/join`, {

@@ -41,6 +41,7 @@ router = APIRouter(prefix="/meetings/{code}", tags=["collaboration"])
 class ParticipantContext:
     identity: str
     name: str
+    activity_identity: str
 
 
 async def current_participant(request: Request, meeting: Meeting = Depends(meeting_public), db: Session = Depends(get_db)) -> ParticipantContext:
@@ -56,7 +57,7 @@ async def current_participant(request: Request, meeting: Meeting = Depends(meeti
     )
     if session is None:
         raise AppError("forbidden", "你当前不在该会议中", 403)
-    return ParticipantContext(identity=identity, name=session.display_name)
+    return ParticipantContext(identity=identity, name=session.display_name, activity_identity=claims.get("activity_identity", identity))
 
 
 def chat_out(message: ChatMessage) -> ChatMessageOut:
@@ -115,7 +116,7 @@ def poll_state(db: Session, meeting: Meeting, participant: ParticipantContext) -
         index = vote.payload.get("option_index", -1)
         if 0 <= index < len(counts):
             counts[index] += 1
-        if vote.actor_identity == participant.identity:
+        if vote.actor_identity == participant.activity_identity:
             user_vote = index
     anonymous = bool(poll.payload.get("anonymous"))
     is_host = meeting.host_identity == participant.identity
@@ -157,7 +158,7 @@ def checkin_state(db: Session, meeting: Meeting, participant: ParticipantContext
         "deadline": checkin.payload["deadline"],
         "host_name": checkin.actor_name,
         "responses": [{"identity": item.actor_identity, "name": item.actor_name, "created_at": item.created_at.isoformat()} for item in responses],
-        "responded": any(item.actor_identity == participant.identity for item in responses),
+        "responded": any(item.actor_identity == participant.activity_identity for item in responses),
     }
 
 
@@ -372,10 +373,10 @@ async def vote_poll(poll_id: str, payload: VoteCreate, meeting: Meeting = Depend
         raise AppError("poll_closed", "投票不存在或已结束", 409)
     if payload.option_index >= len(poll.payload.get("options", [])):
         raise AppError("invalid_vote", "投票选项无效", 422)
-    existing = [item for item in db.query(MeetingActivity).filter(MeetingActivity.meeting_id == meeting.id, MeetingActivity.kind == "poll_vote", MeetingActivity.actor_identity == participant.identity).all() if item.payload.get("poll_id") == poll_id]
+    existing = [item for item in db.query(MeetingActivity).filter(MeetingActivity.meeting_id == meeting.id, MeetingActivity.kind == "poll_vote", MeetingActivity.actor_identity == participant.activity_identity).all() if item.payload.get("poll_id") == poll_id]
     if existing:
         raise AppError("already_voted", "你已经投过票了", 409)
-    vote = MeetingActivity(tenant_id=meeting.tenant_id, meeting_id=meeting.id, kind="poll_vote", actor_identity=participant.identity, actor_name=participant.name, payload={"poll_id": poll_id, "option_index": payload.option_index})
+    vote = MeetingActivity(tenant_id=meeting.tenant_id, meeting_id=meeting.id, kind="poll_vote", actor_identity=participant.activity_identity, actor_name=participant.name, payload={"poll_id": poll_id, "option_index": payload.option_index})
     db.add(vote)
     db.commit()
     await notify_collaboration_changed(meeting)
@@ -413,10 +414,10 @@ async def respond_checkin(checkin_id: str, meeting: Meeting = Depends(meeting_pu
         raise AppError("checkin_closed", "签到不存在或已结束", 409)
     if datetime.fromisoformat(checkin.payload["deadline"]) <= datetime.now(timezone.utc):
         raise AppError("checkin_closed", "签到已截止", 409)
-    existing = [item for item in db.query(MeetingActivity).filter(MeetingActivity.meeting_id == meeting.id, MeetingActivity.kind == "checkin_response", MeetingActivity.actor_identity == participant.identity).all() if item.payload.get("checkin_id") == checkin_id]
+    existing = [item for item in db.query(MeetingActivity).filter(MeetingActivity.meeting_id == meeting.id, MeetingActivity.kind == "checkin_response", MeetingActivity.actor_identity == participant.activity_identity).all() if item.payload.get("checkin_id") == checkin_id]
     if existing:
         raise AppError("already_checked_in", "你已完成本次签到", 409)
-    response = MeetingActivity(tenant_id=meeting.tenant_id, meeting_id=meeting.id, kind="checkin_response", actor_identity=participant.identity, actor_name=participant.name, payload={"checkin_id": checkin_id})
+    response = MeetingActivity(tenant_id=meeting.tenant_id, meeting_id=meeting.id, kind="checkin_response", actor_identity=participant.activity_identity, actor_name=participant.name, payload={"checkin_id": checkin_id})
     db.add(response)
     db.commit()
     await notify_collaboration_changed(meeting)

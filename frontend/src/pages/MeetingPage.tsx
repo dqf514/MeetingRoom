@@ -13,6 +13,7 @@ import { meetingStatusMeta } from '../lib/status';
 import {
   clearJoinSession,
   getJoinSession,
+  getClientId,
   getKnownPassword,
   getLastDisplayName,
   resolveHostToken,
@@ -59,6 +60,7 @@ export default function MeetingPage() {
         password: pwd,
         display_name: name,
         client: isDesktop() ? 'desktop' : 'web',
+        client_id: getClientId(),
         ...(hostToken ? { host_token: hostToken } : {}),
       }, accessCode);
       if (result.host_token) setHostToken(code, result.host_token);

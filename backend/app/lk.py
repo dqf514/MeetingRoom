@@ -32,6 +32,7 @@ def issue_token(
     tenant_id: str,
     meeting_code: str,
     screen_share_enabled: bool = True,
+    activity_identity: str | None = None,
 ) -> str:
     """Sign a participant token. Tenant and role are embedded both as participant
     attributes and as custom JWT claims so the media plane can enforce isolation
@@ -68,6 +69,7 @@ def issue_token(
             "tenant_id": tenant_id,
             "meeting_code": meeting_code,
             "role": role,
+            "activity_identity": activity_identity or identity,
         }
     )
     return jwt.encode(claims, settings.livekit_api_secret, algorithm="HS256")

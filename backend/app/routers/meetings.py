@@ -397,6 +397,12 @@ async def join_meeting(
         meeting.host_token_hash = hash_secret(issued_host_token)
 
     identity = f"u_{tenant.slug}_{uuid.uuid4().hex[:12]}"
+    if auth and auth.user_id:
+        activity_identity = f"user:{auth.user_id}"
+    elif payload.client_id and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", payload.client_id):
+        activity_identity = f"client:{payload.client_id}"
+    else:
+        activity_identity = identity
     role = "host" if is_host else "participant"
     previous_identity = meeting.host_identity
     if is_host:
@@ -416,6 +422,7 @@ async def join_meeting(
         tenant_id=tenant.id,
         meeting_code=meeting.meeting_code,
         screen_share_enabled=meeting.screen_share_enabled,
+        activity_identity=activity_identity,
     )
 
     start_automatic_recording = is_host and meeting.recording_enabled and not meeting.recording_auto_started

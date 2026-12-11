@@ -15,14 +15,31 @@ function roleOf(metadata: string | undefined, fallback: string): string {
   }
 }
 
+function dismissedKey(code: string): string {
+  return `mc_collaboration_dismissed_${code}`;
+}
+
+function loadDismissed(code: string): Set<string> {
+  try {
+    const values = JSON.parse(window.localStorage.getItem(dismissedKey(code)) ?? '[]');
+    return new Set(Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
 export function CollaborationPrompts({ code, join, poll, checkin, suppressed }: { code: string; join: JoinResponse; poll: PollState | null; checkin: CheckInState | null; suppressed: boolean }) {
   const { localParticipant } = useLocalParticipant();
   const room = useRoomContext();
   const isHost = roleOf(localParticipant?.metadata, join.participant.role) === 'host';
-  const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
+  const [dismissed, setDismissed] = useState<Set<string>>(() => loadDismissed(code));
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  function persistDismissed(next: Set<string>) {
+    window.localStorage.setItem(dismissedKey(code), JSON.stringify([...next].slice(-100)));
+  }
 
   useEffect(() => {
     const receive = (_payload: Uint8Array, _participant: RemoteParticipant | undefined, _kind: unknown, topic: string | undefined) => {
@@ -45,6 +62,7 @@ export function CollaborationPrompts({ code, join, poll, checkin, suppressed }: 
       const next = new Set(current);
       if (poll) next.add(poll.id);
       if (checkin) next.add(checkin.id);
+      persistDismissed(next);
       return next;
     });
   }, [suppressed, poll, checkin]);
@@ -53,7 +71,11 @@ export function CollaborationPrompts({ code, join, poll, checkin, suppressed }: 
   const showCheckIn = Boolean(!showPoll && !isHost && !suppressed && checkin && !checkin.responded && !dismissed.has(checkin.id));
 
   function dismiss(id: string) {
-    setDismissed((current) => new Set(current).add(id));
+    setDismissed((current) => {
+      const next = new Set(current).add(id);
+      persistDismissed(next);
+      return next;
+    });
     setSelectedOption(null);
     setError('');
   }

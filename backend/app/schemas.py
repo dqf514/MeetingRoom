@@ -95,6 +95,7 @@ class JoinRequest(BaseModel):
     password: str = ""
     display_name: str = Field(min_length=1, max_length=100)
     client: str | None = Field(default=None, max_length=32)
+    client_id: str | None = Field(default=None, max_length=64)
     host_token: str | None = None
 
 

@@ -1465,3 +1465,30 @@ def test_empty_active_meeting_closes_after_configured_timeout(client, staff_head
     assert asyncio.run(close_empty_meetings()) == 0
     with SessionLocal() as db:
         assert db.get(Meeting, recent["id"]).status == "active"
+
+
+def test_rejoin_restores_vote_and_checkin_state_with_stable_client_id(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers, "重复入会协作状态")
+    code = meeting["meeting_code"]
+    poll = client.post(f"/api/v1/meetings/{code}/polls", headers=host_headers(meeting), json={"question": "继续当前方案？", "options": ["继续", "调整"]})
+    poll_id = poll.json()["id"]
+    checkin = client.post(f"/api/v1/meetings/{code}/checkin", headers=host_headers(meeting), json={"duration_seconds": 120})
+    checkin_id = checkin.json()["id"]
+    client_id = "browser-stable-1234567890"
+
+    first = client.post(f"/api/v1/meetings/{code}/join", json={"password": meeting["password"], "display_name": "重复入会成员", "client_id": client_id})
+    assert first.status_code == 200, first.text
+    first_token = first.json()["token"]
+    assert client.post(f"/api/v1/meetings/{code}/polls/{poll_id}/votes", headers={"X-Participant-Token": first_token}, json={"option_index": 0}).status_code == 201
+    assert client.post(f"/api/v1/meetings/{code}/checkin/{checkin_id}", headers={"X-Participant-Token": first_token}).status_code == 201
+
+    second = client.post(f"/api/v1/meetings/{code}/join", json={"password": meeting["password"], "display_name": "重复入会成员", "client_id": client_id})
+    assert second.status_code == 200, second.text
+    assert second.json()["participant"]["identity"] != first.json()["participant"]["identity"]
+    second_token = second.json()["token"]
+    state = client.get(f"/api/v1/meetings/{code}/collaboration", headers={"X-Participant-Token": second_token})
+    assert state.status_code == 200, state.text
+    assert state.json()["active_poll"]["user_vote"] == 0
+    assert state.json()["active_checkin"]["responded"] is True
+    assert client.post(f"/api/v1/meetings/{code}/polls/{poll_id}/votes", headers={"X-Participant-Token": second_token}, json={"option_index": 1}).status_code == 409
+    assert client.post(f"/api/v1/meetings/{code}/checkin/{checkin_id}", headers={"X-Participant-Token": second_token}).status_code == 409
