@@ -35,6 +35,7 @@ def apply_schema_updates() -> None:
         return
     additions = {
         "meetings": {
+            "description": "TEXT DEFAULT ''",
             "owner_id": "VARCHAR(32)",
             "host_identity": "VARCHAR(128)",
             "screen_share_enabled": "BOOLEAN DEFAULT 1",

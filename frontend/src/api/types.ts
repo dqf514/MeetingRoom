@@ -16,6 +16,7 @@ export type Meeting = {
   id: string;
   meeting_code: string; // 9-digit numeric string
   title: string;
+  description: string;
   host_name: string;
   status: 'scheduled' | 'active' | 'ended';
   locked: boolean;

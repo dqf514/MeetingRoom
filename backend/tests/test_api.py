@@ -66,13 +66,16 @@ def test_meeting_host_account_assignment_and_edit(client, staff_headers):
     created = client.post(
         "/api/v1/meetings",
         headers=staff_headers,
-        json={"title": "账号主持会议", "host_user_id": host_user["id"], "password_required": True},
+        json={"title": "账号主持会议", "description": "评审项目进度与下一阶段计划", "host_user_id": host_user["id"], "password_required": True},
     )
     assert created.status_code == 201, created.text
     meeting = created.json()
     assert meeting["host_name"] == "指定主持人"
+    assert meeting["description"] == "评审项目进度与下一阶段计划"
     with SessionLocal() as db:
-        assert db.get(Meeting, meeting["id"]).owner_id == host_user["id"]
+        stored = db.get(Meeting, meeting["id"])
+        assert stored.owner_id == host_user["id"]
+        assert stored.description == "评审项目进度与下一阶段计划"
 
     updated = client.patch(
         f"/api/v1/meetings/{meeting['meeting_code']}",

@@ -18,6 +18,7 @@ class MeetingOut(BaseModel):
     id: str
     meeting_code: str
     title: str
+    description: str
     host_name: str
     status: str
     locked: bool
@@ -42,6 +43,7 @@ class MeetingCreatedOut(MeetingOut):
 
 class MeetingCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=2000)
     host_name: str | None = Field(default=None, max_length=100)
     host_user_id: str | None = None
     max_participants: int = Field(default=50, ge=2, le=500)

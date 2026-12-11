@@ -50,6 +50,7 @@ export default function DashboardPage() {
   const navigate = useNavigate();
   const { token: accessCode, user } = useAuth();
   const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [hostUserId, setHostUserId] = useState('');
   const [users, setUsers] = useState<User[]>([]);
   const [maxParticipants, setMaxParticipants] = useState('');
@@ -66,8 +67,8 @@ export default function DashboardPage() {
   const [recentError, setRecentError] = useState('');
 
   useEffect(() => {
-    if (user && !hostUserId) setHostUserId(user.id);
-  }, [user, hostUserId]);
+    if (user) setHostUserId(user.id);
+  }, [user]);
 
   useEffect(() => {
     if (!accessCode) return;
@@ -93,6 +94,7 @@ export default function DashboardPage() {
     try {
       const result = await createMeeting(accessCode, {
         title: trimmedTitle,
+        description: description.trim(),
         host_user_id: hostUserId,
         ...(maxParticipants.trim() ? { max_participants: max } : {}),
         password_required: passwordRequired,
@@ -105,6 +107,7 @@ export default function DashboardPage() {
       setCreated(result);
       createKey.current = null;
       setTitle('');
+      setDescription('');
       void loadRecent();
     } catch (error) {
       setCreateError(describeError(error));
@@ -168,6 +171,15 @@ export default function DashboardPage() {
                   />
                 </Field>
               </div>
+              <Field label="会议说明" hint={`${description.length}/2000`}>
+                <textarea
+                  className={`${inputClass} h-24 resize-none bg-panel py-3 text-[15px] leading-6`}
+                  value={description}
+                  maxLength={2000}
+                  placeholder="输入会议议程或其他说明（选填）"
+                  onChange={(event) => setDescription(event.target.value)}
+                />
+              </Field>
             </div>
             <div className="flex flex-col gap-3 rounded-xl bg-panel-2/35 p-3.5">
               <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-1">
@@ -201,7 +213,7 @@ export default function DashboardPage() {
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
             <Button variant="go" icon={<ArrowRight aria-hidden="true" className="h-4 w-4" />} onClick={() => navigate(`/m/${created.meeting_code}`, { state: { password: created.password, displayName: created.host_name } })}>进入会议</Button>
-            <CopyButton value={[`会议号：${created.meeting_code}`, ...(created.password_required ? [`密码：${created.password}`] : []), `链接：${created.join_url}`].join('\n')} label="复制邀请" size="sm" />
+            <CopyButton value={[`会议号：${created.meeting_code}`, ...(created.description ? [`会议说明：${created.description}`] : []), ...(created.password_required ? [`密码：${created.password}`] : []), `链接：${created.join_url}`].join('\n')} label="复制邀请" size="sm" />
           </div>
         </section>
       ) : null}

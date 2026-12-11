@@ -85,7 +85,7 @@ export async function getHealth(): Promise<Health> {
 
 export function createMeeting(
   accessCode: string,
-  payload: { title: string; host_name?: string; host_user_id?: string; max_participants?: number; recording_enabled?: boolean; password_required?: boolean; screen_share_enabled?: boolean },
+  payload: { title: string; description?: string; host_name?: string; host_user_id?: string; max_participants?: number; recording_enabled?: boolean; password_required?: boolean; screen_share_enabled?: boolean },
   idempotencyKey?: string,
 ): Promise<MeetingCreated> {
   return apiRequest<MeetingCreated>('/meetings', { method: 'POST', body: payload, accessCode, idempotencyKey });

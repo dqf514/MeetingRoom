@@ -593,6 +593,7 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
   const invitationText = [
     '您好，邀请您参加 MeetingRoom 视频会议。',
     `会议主题：${meeting?.title || `会议 ${code}`}`,
+    ...(meeting?.description.trim() ? [`会议说明：${meeting.description}`] : []),
     `会议号：${code}`,
     `会议密码：${invitationPasswordText}`,
     `快速加入：${invitationUrl}`,
@@ -696,7 +697,7 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
           <p className="text-sm leading-6 text-ink-dim">将以下信息发送给参会者，他们无需登录即可加入会议。</p>
           <div className="grid gap-3 sm:grid-cols-2"><CopyField label="会议号" value={code} /><CopyField label="快速链接" value={invitationUrl} mono={false} /></div>
           {meeting?.password_required ? invitationPassword ? <CopyField label="会议密码" value={invitationPassword} /> : <p className="rounded-xl border border-warn/30 bg-warn/10 p-3 text-xs leading-5 text-warn-ink">当前浏览器未保存会议密码，请在控制台会议设置中重置后分享新密码。</p> : <p className="rounded-xl border border-go/30 bg-go/10 p-3 text-xs text-success">本次会议无需密码</p>}
-          <label className="flex flex-col gap-2"><span className="text-sm font-medium text-ink-dim">完整邀请话术</span><textarea readOnly className="min-h-40 w-full resize-none rounded-xl border border-line bg-bg p-3 text-sm leading-6 text-ink outline-none focus:border-focus" value={invitationText} onFocus={(event) => event.currentTarget.select()} aria-label="完整邀请话术" /></label>
+          <label className="flex flex-col gap-2"><span className="text-sm font-medium text-ink-dim">完整会议信息</span><textarea readOnly className="min-h-40 w-full resize-none rounded-xl border border-line bg-bg p-3 text-sm leading-6 text-ink outline-none focus:border-focus" value={invitationText} onFocus={(event) => event.currentTarget.select()} aria-label="完整会议信息" /></label>
         </div>
       </Modal>
       <ControlBar
