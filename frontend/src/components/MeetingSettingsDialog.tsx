@@ -6,6 +6,7 @@ import { useAuth } from './AuthProvider';
 import { HostAccountInput } from './HostAccountInput';
 import { Button, CopyField, ErrorText, Field, Modal, inputClass } from './ui';
 import { describeError } from '../lib/errors';
+import { fromDateTimeLocal, toDateTimeLocal } from '../lib/format';
 
 export function MeetingSettingsDialog({ meeting, users, open, onClose, onUpdated, onEnded }: { meeting: Meeting | null; users: User[]; open: boolean; onClose: () => void; onUpdated: (meeting: Meeting) => void; onEnded: (meeting: Meeting) => void }) {
   const { token: accessCode } = useAuth();
@@ -13,6 +14,12 @@ export function MeetingSettingsDialog({ meeting, users, open, onClose, onUpdated
   const [hostUserId, setHostUserId] = useState('');
   const [screenShare, setScreenShare] = useState(true);
   const [recording, setRecording] = useState(true);
+  const [description, setDescription] = useState('');
+  const [scheduledStart, setScheduledStart] = useState('');
+  const [scheduledEnd, setScheduledEnd] = useState('');
+  const [reminderMinutes, setReminderMinutes] = useState(15);
+  const [emailReminder, setEmailReminder] = useState(true);
+  const [desktopReminder, setDesktopReminder] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -25,6 +32,12 @@ export function MeetingSettingsDialog({ meeting, users, open, onClose, onUpdated
     setHostUserId('');
     setScreenShare(meeting.screen_share_enabled);
     setRecording(meeting.recording_enabled);
+    setDescription(meeting.description);
+    setScheduledStart(toDateTimeLocal(meeting.scheduled_start_at));
+    setScheduledEnd(toDateTimeLocal(meeting.scheduled_end_at));
+    setReminderMinutes(meeting.reminder_minutes[0] ?? 15);
+    setEmailReminder(meeting.email_reminder);
+    setDesktopReminder(meeting.desktop_reminder);
     setError('');
     setNewPassword('');
     setConfirmReset(false);
@@ -38,6 +51,10 @@ export function MeetingSettingsDialog({ meeting, users, open, onClose, onUpdated
       setError('会议标题不能为空');
       return;
     }
+    if (!scheduledStart || !scheduledEnd || new Date(scheduledEnd) <= new Date(scheduledStart)) {
+      setError('会议结束时间必须晚于开始时间');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -46,6 +63,12 @@ export function MeetingSettingsDialog({ meeting, users, open, onClose, onUpdated
         ...(hostUserId ? { host_user_id: hostUserId } : {}),
         screen_share_enabled: screenShare,
         recording_enabled: recording,
+        description: description.trim(),
+        scheduled_start_at: fromDateTimeLocal(scheduledStart),
+        scheduled_end_at: fromDateTimeLocal(scheduledEnd),
+        reminder_minutes: [reminderMinutes],
+        email_reminder: emailReminder,
+        desktop_reminder: desktopReminder,
       }, accessCode);
       onUpdated(updated);
       onClose();
@@ -89,9 +112,17 @@ export function MeetingSettingsDialog({ meeting, users, open, onClose, onUpdated
       <div className="flex flex-col gap-5">
         <Field label="会议标题"><input className={inputClass} value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} /></Field>
         <Field label="主持人账号" hint="留空则保持当前主持人"><HostAccountInput users={users} value={hostUserId} onChange={setHostUserId} placeholder="搜索并更换主持人账号" /></Field>
+        <Field label="会议说明"><textarea className={`${inputClass} h-20 resize-none py-3`} maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="开始时间"><input className={inputClass} type="datetime-local" value={scheduledStart} onChange={(event) => setScheduledStart(event.target.value)} /></Field>
+          <Field label="结束时间" hint="不会自动关闭会议"><input className={inputClass} type="datetime-local" min={scheduledStart} value={scheduledEnd} onChange={(event) => setScheduledEnd(event.target.value)} /></Field>
+        </div>
+        <Field label="会议提醒" hint={meeting.recurrence !== 'none' ? '仅修改当前场次；周期规则保持不变' : '修改后将重排未发送的提醒'}><select className={inputClass} value={reminderMinutes} onChange={(event) => setReminderMinutes(Number(event.target.value))}><option value={0}>开始时</option><option value={5}>提前 5 分钟</option><option value={15}>提前 15 分钟</option><option value={30}>提前 30 分钟</option><option value={60}>提前 1 小时</option><option value={1440}>提前 1 天</option></select></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex min-h-12 items-center gap-3 rounded-xl border border-line bg-panel-2/40 px-4 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={recording} onChange={(event) => setRecording(event.target.checked)} />自动录制会议</label>
           <label className="flex min-h-12 items-center gap-3 rounded-xl border border-line bg-panel-2/40 px-4 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={screenShare} onChange={(event) => setScreenShare(event.target.checked)} />允许屏幕共享</label>
+          <label className="flex min-h-12 items-center gap-3 rounded-xl border border-line bg-panel-2/40 px-4 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={emailReminder} onChange={(event) => setEmailReminder(event.target.checked)} />邮件提醒</label>
+          <label className="flex min-h-12 items-center gap-3 rounded-xl border border-line bg-panel-2/40 px-4 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={desktopReminder} onChange={(event) => setDesktopReminder(event.target.checked)} />客户端提醒</label>
         </div>
 
         <section className="rounded-xl border border-line p-4">

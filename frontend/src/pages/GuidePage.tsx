@@ -12,6 +12,8 @@ import {
   listWebhooks,
 } from '../api/endpoints';
 import type { ApiKeyCreated, ApiKeyInfo, Health, Tenant, Usage, WebhookSubscription } from '../api/types';
+import { AIModelManagement } from '../components/AIModelManagement';
+import { AuditManagement } from '../components/AuditManagement';
 import { AuthDialog } from '../components/AuthDialog';
 import { useAuth } from '../components/AuthProvider';
 import { PageHeader } from '../components/PageHeader';
@@ -52,6 +54,8 @@ const GUIDE_SECTIONS = [
   { id: 'overview', label: '概览', adminOnly: false },
   { id: 'users', label: '用户与权限', adminOnly: true },
   { id: 'integrations', label: '开放集成', adminOnly: false },
+  { id: 'ai', label: 'AI 与模型', adminOnly: true },
+  { id: 'audit', label: '审计日志', adminOnly: true },
   { id: 'settings', label: '系统设置', adminOnly: true },
 ] as const;
 type GuideSection = (typeof GUIDE_SECTIONS)[number]['id'];
@@ -717,6 +721,8 @@ export default function GuidePage() {
         </div>
       </Panel> : null}
 
+      {section === 'ai' && accessCode && user?.role === 'admin' ? <AIModelManagement token={accessCode} /> : null}
+      {section === 'audit' && accessCode && user?.role === 'admin' ? <AuditManagement token={accessCode} /> : null}
       {section === 'settings' ? <SystemMediaSettings /> : null}
       </div>
 

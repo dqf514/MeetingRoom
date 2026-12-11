@@ -34,6 +34,14 @@ export type Meeting = {
   started_at: string | null;
   ended_at: string | null;
   expires_at: string | null;
+  scheduled_start_at: string | null;
+  scheduled_end_at: string | null;
+  recurrence: 'none' | 'weekly' | 'monthly';
+  recurrence_until: string | null;
+  series_id: string | null;
+  reminder_minutes: number[];
+  email_reminder: boolean;
+  desktop_reminder: boolean;
   join_url: string; // absolute URL of the web meeting page
 };
 
@@ -181,6 +189,66 @@ export type MeetingActivity = {
   actor_identity: string;
   actor_name: string;
   payload: Record<string, unknown>;
+  created_at: string;
+};
+
+export type MeetingReminder = {
+  id: string;
+  meeting_code: string;
+  title: string;
+  scheduled_start_at: string | null;
+  scheduled_end_at: string | null;
+  remind_at: string;
+  join_url: string;
+};
+
+export type AIModel = {
+  id: string;
+  name: string;
+  provider: string;
+  base_url: string;
+  model: string;
+  enabled: boolean;
+  api_key_configured: boolean;
+  default_minutes: boolean;
+  default_transcription: boolean;
+  default_assistant: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AIModelInput = {
+  name: string;
+  provider: string;
+  base_url: string;
+  api_key?: string;
+  model: string;
+  enabled: boolean;
+  default_minutes: boolean;
+  default_transcription: boolean;
+  default_assistant: boolean;
+};
+
+export type AIUsage = {
+  requests: number;
+  failures: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  by_model: { model_id: string | null; model_name: string; requests: number; failures: number; prompt_tokens: number; completion_tokens: number; total_tokens: number; latency_ms: number }[];
+  recent: { id: string; model_name: string; purpose: string; status: string; prompt_tokens: number; completion_tokens: number; total_tokens: number; latency_ms: number; error: string; created_at: string }[];
+};
+
+export type AuditLog = {
+  id: string;
+  actor_user_id: string | null;
+  actor_name: string;
+  actor_role: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  detail: { status_code?: number; query_keys?: string[] };
+  ip_address: string;
   created_at: string;
 };
 

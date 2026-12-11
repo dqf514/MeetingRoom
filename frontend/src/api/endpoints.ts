@@ -2,6 +2,10 @@ import { ApiError, apiRequest, getApiBase } from './client';
 import type {
   ApiKeyCreated,
   ApiKeyInfo,
+  AIModel,
+  AIModelInput,
+  AIUsage,
+  AuditLog,
   Captcha,
   Annotation,
   AnnotationInput,
@@ -14,6 +18,7 @@ import type {
   Meeting,
   MeetingActivity,
   MeetingCreated,
+  MeetingReminder,
   Page,
   Participant,
   Recording,
@@ -94,7 +99,7 @@ export async function getHealth(): Promise<Health> {
 
 export function createMeeting(
   accessCode: string,
-  payload: { title: string; description?: string; host_name?: string; host_user_id?: string; max_participants?: number; recording_enabled?: boolean; password_required?: boolean; screen_share_enabled?: boolean; participant_user_ids?: string[]; external_emails?: string[] },
+  payload: { title: string; description?: string; host_name?: string; host_user_id?: string; max_participants?: number; recording_enabled?: boolean; password_required?: boolean; screen_share_enabled?: boolean; participant_user_ids?: string[]; external_emails?: string[]; scheduled_start_at?: string; scheduled_end_at?: string; recurrence?: Meeting['recurrence']; recurrence_until?: string; reminder_minutes?: number[]; email_reminder?: boolean; desktop_reminder?: boolean },
   idempotencyKey?: string,
 ): Promise<MeetingCreated> {
   return apiRequest<MeetingCreated>('/meetings', { method: 'POST', body: payload, accessCode, idempotencyKey });
@@ -134,7 +139,7 @@ export function endMeeting(code: string, hostToken: string, accessCode = ''): Pr
 export function patchMeeting(
   code: string,
   hostToken: string,
-  payload: { locked?: boolean; title?: string; host_user_id?: string; max_participants?: number; screen_share_enabled?: boolean; recording_enabled?: boolean },
+  payload: { locked?: boolean; title?: string; description?: string; host_user_id?: string; max_participants?: number; screen_share_enabled?: boolean; recording_enabled?: boolean; scheduled_start_at?: string; scheduled_end_at?: string; reminder_minutes?: number[]; email_reminder?: boolean; desktop_reminder?: boolean },
   accessCode = '',
 ): Promise<Meeting> {
   return apiRequest<Meeting>(`/meetings/${encodeURIComponent(code)}`, {
@@ -351,4 +356,49 @@ export function getUsage(accessCode: string, params: { from?: string; to?: strin
 
 export function getTenant(accessCode: string): Promise<Tenant> {
   return apiRequest<Tenant>('/tenant', { accessCode });
+}
+
+
+export function listReminders(accessCode: string): Promise<{ items: MeetingReminder[] }> {
+  return apiRequest<{ items: MeetingReminder[] }>('/reminders', { accessCode });
+}
+
+export function acknowledgeReminder(accessCode: string, id: string): Promise<void> {
+  return apiRequest<void>(`/reminders/${encodeURIComponent(id)}/ack`, { method: 'POST', accessCode });
+}
+
+export function generateRecordingAI(id: string, hostToken = '', accessCode = ''): Promise<{ ok: boolean }> {
+  return apiRequest<{ ok: boolean }>(`/recordings/${encodeURIComponent(id)}/ai`, { method: 'POST', hostToken: hostToken || undefined, accessCode: accessCode || undefined });
+}
+
+export function listAIModels(accessCode: string): Promise<{ items: AIModel[] }> {
+  return apiRequest<{ items: AIModel[] }>('/ai/models', { accessCode });
+}
+
+export function createAIModel(accessCode: string, payload: AIModelInput & { api_key: string }): Promise<AIModel> {
+  return apiRequest<AIModel>('/ai/models', { method: 'POST', accessCode, body: payload });
+}
+
+export function updateAIModel(accessCode: string, id: string, payload: Partial<AIModelInput>): Promise<AIModel> {
+  return apiRequest<AIModel>(`/ai/models/${encodeURIComponent(id)}`, { method: 'PATCH', accessCode, body: payload });
+}
+
+export function deleteAIModel(accessCode: string, id: string): Promise<void> {
+  return apiRequest<void>(`/ai/models/${encodeURIComponent(id)}`, { method: 'DELETE', accessCode });
+}
+
+export function testAIModel(accessCode: string, id: string): Promise<{ ok: boolean; detail: string }> {
+  return apiRequest<{ ok: boolean; detail: string }>(`/ai/models/${encodeURIComponent(id)}/test`, { method: 'POST', accessCode, timeoutMs: 30000 });
+}
+
+export function getAIUsage(accessCode: string, params: { from?: string; to?: string } = {}): Promise<AIUsage> {
+  return apiRequest<AIUsage>('/ai/usage', { accessCode, query: { ...params } });
+}
+
+export function listAuditLogs(accessCode: string, params: { action?: string; actor?: string; from?: string; to?: string; limit?: number; cursor?: string | null } = {}): Promise<Page<AuditLog>> {
+  return apiRequest<Page<AuditLog>>('/audit/logs', { accessCode, query: { ...params } });
+}
+
+export function exportAuditLogs(accessCode: string, params: { action?: string; actor?: string; from?: string; to?: string } = {}): Promise<Blob> {
+  return apiRequest<Blob>('/audit/export', { accessCode, query: { ...params }, responseType: 'blob' });
 }

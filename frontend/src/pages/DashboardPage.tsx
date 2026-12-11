@@ -24,7 +24,7 @@ import {
   thClass,
 } from '../components/ui';
 import { describeError } from '../lib/errors';
-import { formatDateTime } from '../lib/format';
+import { addMinutesToLocal, defaultMeetingStart, formatDateTime, fromDateTimeLocal, todayISO } from '../lib/format';
 import { meetingStatusMeta } from '../lib/status';
 import { setHostToken, setKnownPassword, setLastDisplayName } from '../lib/storage';
 
@@ -60,6 +60,13 @@ export default function DashboardPage() {
   const [passwordRequired, setPasswordRequired] = useState(true);
   const [screenShareEnabled, setScreenShareEnabled] = useState(true);
   const [recordingEnabled, setRecordingEnabled] = useState(false);
+  const [scheduledStart, setScheduledStart] = useState(() => defaultMeetingStart());
+  const [scheduledEnd, setScheduledEnd] = useState(() => addMinutesToLocal(defaultMeetingStart(), 60));
+  const [recurrence, setRecurrence] = useState<Meeting['recurrence']>('none');
+  const [recurrenceUntil, setRecurrenceUntil] = useState(() => todayISO(90));
+  const [reminderMinutes, setReminderMinutes] = useState(15);
+  const [emailReminder, setEmailReminder] = useState(true);
+  const [desktopReminder, setDesktopReminder] = useState(true);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const [created, setCreated] = useState<MeetingCreated | null>(null);
@@ -101,6 +108,14 @@ export default function DashboardPage() {
       setCreateError('最大参会人数需为 2–500 之间的整数');
       return;
     }
+    if (!scheduledStart || !scheduledEnd || new Date(scheduledEnd) <= new Date(scheduledStart)) {
+      setCreateError('请填写有效的会议开始和结束时间');
+      return;
+    }
+    if (recurrence !== 'none' && recurrenceUntil < scheduledStart.slice(0, 10)) {
+      setCreateError('周期结束日期不能早于首次会议日期');
+      return;
+    }
     setCreating(true);
     setCreateError('');
     const idempotencyKey = createKey.current ?? requestKey();
@@ -116,6 +131,13 @@ export default function DashboardPage() {
         recording_enabled: recordingEnabled,
         participant_user_ids: participantUserIds,
         external_emails: externalEmails,
+        scheduled_start_at: fromDateTimeLocal(scheduledStart),
+        scheduled_end_at: fromDateTimeLocal(scheduledEnd),
+        recurrence,
+        ...(recurrence !== 'none' ? { recurrence_until: fromDateTimeLocal(`${recurrenceUntil}T23:59`) } : {}),
+        reminder_minutes: [reminderMinutes],
+        email_reminder: emailReminder,
+        desktop_reminder: desktopReminder,
       }, idempotencyKey);
       setHostToken(result.meeting_code, result.host_token);
       if (result.password) setKnownPassword(result.meeting_code, result.password);
@@ -126,6 +148,9 @@ export default function DashboardPage() {
       setDescription('');
       setParticipantUserIds([]);
       setExternalEmails([]);
+      setScheduledStart(defaultMeetingStart());
+      setScheduledEnd(addMinutesToLocal(defaultMeetingStart(), 60));
+      setRecurrence('none');
       void loadRecent();
     } catch (error) {
       setCreateError(describeError(error));
@@ -189,6 +214,13 @@ export default function DashboardPage() {
                   />
                 </Field>
               </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="开始时间"><input className={createInputClass} type="datetime-local" value={scheduledStart} onChange={(event) => { setScheduledStart(event.target.value); if (scheduledEnd <= event.target.value) setScheduledEnd(addMinutesToLocal(event.target.value, 60)); }} /></Field>
+                <Field label="结束时间" hint="仅作日程参考，不会自动关闭"><input className={createInputClass} type="datetime-local" min={scheduledStart} value={scheduledEnd} onChange={(event) => setScheduledEnd(event.target.value)} /></Field>
+                <Field label="重复"><select className={createInputClass} value={recurrence} onChange={(event) => setRecurrence(event.target.value as Meeting['recurrence'])}><option value="none">单次会议</option><option value="weekly">每周同日</option><option value="monthly">每月同日</option></select></Field>
+                {recurrence !== 'none' ? <Field label="周期结束日期"><input className={createInputClass} type="date" min={scheduledStart.slice(0, 10)} value={recurrenceUntil} onChange={(event) => setRecurrenceUntil(event.target.value)} /></Field> : <Field label="会议提醒"><select className={createInputClass} value={reminderMinutes} onChange={(event) => setReminderMinutes(Number(event.target.value))}><option value={0}>开始时</option><option value={5}>提前 5 分钟</option><option value={15}>提前 15 分钟</option><option value={30}>提前 30 分钟</option><option value={60}>提前 1 小时</option><option value={1440}>提前 1 天</option></select></Field>}
+              </div>
+              {recurrence !== 'none' ? <Field label="会议提醒" hint="每个独立场次均按此时间提醒"><select className={createInputClass} value={reminderMinutes} onChange={(event) => setReminderMinutes(Number(event.target.value))}><option value={0}>开始时</option><option value={5}>提前 5 分钟</option><option value={15}>提前 15 分钟</option><option value={30}>提前 30 分钟</option><option value={60}>提前 1 小时</option><option value={1440}>提前 1 天</option></select></Field> : null}
               <Field label="会议说明" hint={`${description.length}/2000`}>
                 <textarea
                   className={`${inputClass} h-24 resize-none bg-panel py-3 text-[15px] leading-6`}
@@ -213,6 +245,8 @@ export default function DashboardPage() {
                 <MeetingSwitch label="会议密码" checked={passwordRequired} onChange={() => setPasswordRequired((current) => !current)} />
                 <MeetingSwitch label="屏幕共享" checked={screenShareEnabled} onChange={() => setScreenShareEnabled((current) => !current)} />
                 <MeetingSwitch label="自动录制" checked={recordingEnabled} onChange={() => setRecordingEnabled((current) => !current)} />
+                <MeetingSwitch label="邮件提醒" checked={emailReminder} onChange={() => setEmailReminder((current) => !current)} />
+                <MeetingSwitch label="客户端提醒" checked={desktopReminder} onChange={() => setDesktopReminder((current) => !current)} />
               </div>
               <div className="mt-auto border-t border-line/70 pt-3">
                 <Button type="submit" variant="confirm" size="md" className="w-full" busy={creating}>{creating ? '创建中…' : '创建会议'}</Button>
@@ -268,7 +302,7 @@ export default function DashboardPage() {
               <table className={tableClass}>
                 <thead><tr>
                   <th className={thClass}>会议</th><th className={thClass}>状态</th><th className={thClass}>主持人</th>
-                  <th className={thClass}>人数</th><th className={thClass}>创建时间</th><th className={`${thClass} text-right`}>操作</th>
+                  <th className={thClass}>人数</th><th className={thClass}>会议时间</th><th className={`${thClass} text-right`}>操作</th>
                 </tr></thead>
                 <tbody>
                   {recent.map((meeting) => {
@@ -280,10 +314,10 @@ export default function DashboardPage() {
                           <div className="max-w-72 truncate font-medium text-ink" title={meeting.title}>{meeting.title}</div>
                           <div className="mt-1 font-mono text-xs tracking-wider text-ink-faint">{meeting.meeting_code}</div>
                         </td>
-                        <td className={tdClass}><div className="flex gap-2"><Badge tone={status.tone}>{status.label}</Badge>{meeting.password_required ? null : <Badge tone="muted">免密码</Badge>}{meeting.locked ? <Badge tone="warn">已锁定</Badge> : null}</div></td>
+                        <td className={tdClass}><div className="flex gap-2"><Badge tone={status.tone}>{status.label}</Badge>{meeting.password_required ? null : <Badge tone="muted">免密码</Badge>}{meeting.recurrence !== 'none' ? <Badge tone="muted">{meeting.recurrence === 'weekly' ? '每周' : '每月'}</Badge> : null}{meeting.locked ? <Badge tone="warn">已锁定</Badge> : null}</div></td>
                         <td className={tdClass}>{meeting.host_name}</td>
                         <td className={tdClass}>{meeting.max_participants}</td>
-                        <td className={`${tdClass} text-ink-dim`}>{formatDateTime(meeting.created_at)}</td>
+                        <td className={`${tdClass} text-ink-dim`}>{formatDateTime(meeting.scheduled_start_at)}</td>
                         <td className={tdClass}><div className="flex justify-end gap-2">
                           <Button variant={meeting.status === 'ended' ? 'subtle' : 'go'} size="xs" onClick={() => navigate(`/m/${meeting.meeting_code}`)}>{meeting.status === 'ended' ? '查看' : '进入'}</Button>
                           {meeting.status !== 'ended' && canManage ? <Button variant="subtle" size="xs" onClick={() => setEditingMeeting(meeting)}>编辑</Button> : null}
@@ -305,7 +339,7 @@ export default function DashboardPage() {
                       <div className="min-w-0 flex-1"><h3 className="truncate font-semibold text-ink">{meeting.title}</h3><p className="mt-1 font-mono text-xs tracking-wider text-ink-faint">{meeting.meeting_code}</p></div>
                       <Badge tone={status.tone}>{status.label}</Badge>
                     </div>
-                    <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-dim"><span>{meeting.host_name}</span><span>{formatDateTime(meeting.created_at)}</span></div>
+                    <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-dim"><span>{meeting.host_name}</span><span>{formatDateTime(meeting.scheduled_start_at)}</span></div>
                     <div className="mt-4 flex gap-2">
                       <Button variant={meeting.status === 'ended' ? 'subtle' : 'go'} size="sm" className="flex-1" onClick={() => navigate(`/m/${meeting.meeting_code}`)}>{meeting.status === 'ended' ? '查看' : '进入'}</Button>
                       {meeting.status !== 'ended' && canManage ? <Button variant="subtle" size="sm" onClick={() => setEditingMeeting(meeting)}>编辑</Button> : null}

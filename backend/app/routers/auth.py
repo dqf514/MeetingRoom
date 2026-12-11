@@ -6,6 +6,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.orm import Session
 
+from ..audit import write_audit
 from ..captcha import consume_captcha, issue_captcha
 from ..config import get_settings
 from ..db import get_db
@@ -18,6 +19,12 @@ from ..settings_service import get_system_settings
 from ..security import client_ip, hash_secret, rate_limiter, verify_secret
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _auth_audit(db: Session, request: Request, action: str, user: User | None = None, detail: dict | None = None) -> None:
+    tenant_id = user.tenant_id if user else default_tenant(db).id
+    write_audit(db, tenant_id=tenant_id, actor=user, action=action, target_type="auth", detail=detail or {}, ip_address=client_ip(request))
+    db.commit()
 
 
 def user_out(user: User) -> UserOut:
@@ -45,6 +52,7 @@ async def captcha(request: Request):
 @router.post("/login", response_model=LoginResponse)
 async def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
     if not consume_captcha(payload.captcha_id, payload.captcha_answer):
+        _auth_audit(db, request, "auth.login_failed", detail={"reason": "invalid_captcha"})
         raise AppError("invalid_captcha", "验证码不正确或已过期，请重新输入", 400)
     username = payload.username.strip().lower()
     key = f"login:{client_ip(request)}:{username}"
@@ -52,12 +60,13 @@ async def login(payload: LoginRequest, request: Request, db: Session = Depends(g
         raise AppError("too_many_attempts", "登录尝试过于频繁，请稍后再试", 429)
     user = db.query(User).filter(User.username == username, User.active.is_(True)).one_or_none()
     if user is None or not verify_secret(payload.password, user.password_hash):
+        _auth_audit(db, request, "auth.login_failed", user=user, detail={"reason": "invalid_credentials"})
         raise AppError("invalid_credentials", "用户名或密码错误", 401)
 
-    return create_login_response(db, user)
+    return create_login_response(db, user, request, "auth.login")
 
 
-def create_login_response(db: Session, user: User) -> LoginResponse:
+def create_login_response(db: Session, user: User, request: Request | None = None, audit_action: str | None = None) -> LoginResponse:
     now = utcnow()
     db.query(AuthSession).filter(AuthSession.expires_at <= now).delete(synchronize_session=False)
     token = secrets.token_urlsafe(32)
@@ -70,6 +79,8 @@ def create_login_response(db: Session, user: User) -> LoginResponse:
     )
     user.last_login_at = now
     db.add(session)
+    if request is not None and audit_action:
+        write_audit(db, tenant_id=user.tenant_id, actor=user, action=audit_action, target_type="auth", ip_address=client_ip(request))
     db.commit()
     return LoginResponse(token=token, user=user_out(user), expires_at=expires_at)
 
@@ -145,7 +156,7 @@ async def email_login(payload: EmailLoginRequest, request: Request, db: Session 
         )
         db.add(user)
     db.commit()
-    return create_login_response(db, user)
+    return create_login_response(db, user, request, "auth.email_login")
 
 
 @router.get("/me", response_model=UserOut)

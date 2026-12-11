@@ -42,7 +42,7 @@ export function TopBar() {
 
   return (
     <>
-      <header className="z-30 flex h-16 shrink-0 items-center gap-6 border-b border-line/80 bg-panel px-4 shadow-sm sm:px-6">
+      <header className="z-30 flex h-16 shrink-0 items-center gap-2 border-b border-line/80 bg-panel px-4 shadow-sm sm:gap-6 sm:px-6">
         <Link to="/console" className="flex min-h-11 shrink-0 items-center gap-2.5 text-[17px] font-bold tracking-[-0.02em] text-ink" aria-label="MeetingRoom 控制台"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-confirm text-white shadow-sm shadow-confirm/20"><Video aria-hidden="true" className="h-4.5 w-4.5" /></span>MeetingRoom</Link>
         <nav className="hidden items-center gap-1 md:flex" aria-label="主导航">
           {NAV.map((item) => (
@@ -53,7 +53,7 @@ export function TopBar() {
         <div ref={accountRef} className="relative">
           <button
             type="button"
-            className="flex h-11 max-w-40 cursor-pointer items-center gap-2 rounded-full border border-confirm/20 bg-confirm/10 py-1.5 pl-1.5 pr-3.5 text-link outline-none transition hover:border-focus hover:bg-confirm/15 focus-visible:ring-2 focus-visible:ring-focus sm:max-w-56"
+            className="flex h-11 max-w-28 cursor-pointer items-center gap-2 rounded-full border border-confirm/20 bg-confirm/10 py-1.5 pl-1.5 pr-3.5 text-link outline-none transition hover:border-focus hover:bg-confirm/15 focus-visible:ring-2 focus-visible:ring-focus sm:max-w-56"
             aria-label={`账号菜单：${accountName}`}
             aria-expanded={menuOpen}
             aria-controls="account-menu"

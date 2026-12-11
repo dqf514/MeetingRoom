@@ -33,3 +33,15 @@ export async function openDesktopAnnotations(): Promise<void> {
 export async function closeDesktopAnnotations(): Promise<void> {
   if (isDesktop()) await invoke('close_annotation_tools');
 }
+
+
+export async function showMeetingNotification(title: string, body: string): Promise<void> {
+  if (isDesktop()) {
+    await invoke('show_meeting_notification', { title, body });
+    return;
+  }
+  if ('Notification' in window && Notification.permission === 'granted') {
+    const notification = new Notification(title, { body, icon: '/favicon.png' });
+    notification.onclick = () => window.focus();
+  }
+}

@@ -34,6 +34,14 @@ class MeetingOut(BaseModel):
     started_at: OptionalUtcDatetime
     ended_at: OptionalUtcDatetime
     expires_at: OptionalUtcDatetime
+    scheduled_start_at: OptionalUtcDatetime
+    scheduled_end_at: OptionalUtcDatetime
+    recurrence: Literal["none", "weekly", "monthly"]
+    recurrence_until: OptionalUtcDatetime
+    series_id: str | None
+    reminder_minutes: list[int]
+    email_reminder: bool
+    desktop_reminder: bool
     join_url: str
 
 
@@ -54,6 +62,13 @@ class MeetingCreate(BaseModel):
     screen_share_enabled: bool = True
     participant_user_ids: list[str] = Field(default_factory=list, max_length=500)
     external_emails: list[str] = Field(default_factory=list, max_length=100)
+    scheduled_start_at: datetime | None = None
+    scheduled_end_at: datetime | None = None
+    recurrence: Literal["none", "weekly", "monthly"] = "none"
+    recurrence_until: datetime | None = None
+    reminder_minutes: list[int] = Field(default_factory=lambda: [15], max_length=4)
+    email_reminder: bool = True
+    desktop_reminder: bool = True
 
 
 class MeetingPatch(BaseModel):
@@ -63,6 +78,12 @@ class MeetingPatch(BaseModel):
     max_participants: int | None = Field(default=None, ge=2, le=500)
     screen_share_enabled: bool | None = None
     recording_enabled: bool | None = None
+    description: str | None = Field(default=None, max_length=2000)
+    scheduled_start_at: datetime | None = None
+    scheduled_end_at: datetime | None = None
+    reminder_minutes: list[int] | None = Field(default=None, max_length=4)
+    email_reminder: bool | None = None
+    desktop_reminder: bool | None = None
 
 
 class MeetingListOut(BaseModel):
@@ -289,6 +310,115 @@ class EmailTestRequest(BaseModel):
 class AITestOut(BaseModel):
     ok: bool
     detail: str
+
+
+class MeetingReminderOut(BaseModel):
+    id: str
+    meeting_code: str
+    title: str
+    scheduled_start_at: OptionalUtcDatetime
+    scheduled_end_at: OptionalUtcDatetime
+    remind_at: UtcDatetime
+    join_url: str
+
+
+class MeetingReminderListOut(BaseModel):
+    items: list[MeetingReminderOut]
+
+
+class AIModelCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    provider: str = Field(default="custom", max_length=32)
+    base_url: str = Field(min_length=8, max_length=512)
+    api_key: str = Field(min_length=1, max_length=512)
+    model: str = Field(min_length=1, max_length=128)
+    enabled: bool = True
+    default_minutes: bool = False
+    default_transcription: bool = False
+    default_assistant: bool = False
+
+
+class AIModelPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    provider: str | None = Field(default=None, max_length=32)
+    base_url: str | None = Field(default=None, min_length=8, max_length=512)
+    api_key: str | None = Field(default=None, max_length=512)
+    model: str | None = Field(default=None, min_length=1, max_length=128)
+    enabled: bool | None = None
+    default_minutes: bool | None = None
+    default_transcription: bool | None = None
+    default_assistant: bool | None = None
+
+
+class AIModelOut(BaseModel):
+    id: str
+    name: str
+    provider: str
+    base_url: str
+    model: str
+    enabled: bool
+    api_key_configured: bool
+    default_minutes: bool
+    default_transcription: bool
+    default_assistant: bool
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+
+
+class AIModelListOut(BaseModel):
+    items: list[AIModelOut]
+
+
+class AIUsageRecentOut(BaseModel):
+    id: str
+    model_name: str
+    purpose: str
+    status: str
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    latency_ms: int
+    error: str
+    created_at: UtcDatetime
+
+
+class AIUsageModelOut(BaseModel):
+    model_id: str | None
+    model_name: str
+    requests: int
+    failures: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    latency_ms: int
+
+
+class AIUsageOut(BaseModel):
+    requests: int
+    failures: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    by_model: list[AIUsageModelOut]
+    recent: list[AIUsageRecentOut]
+
+
+class AuditLogOut(BaseModel):
+    id: str
+    actor_user_id: str | None
+    actor_name: str
+    actor_role: str
+    action: str
+    target_type: str
+    target_id: str
+    detail: dict
+    ip_address: str
+    created_at: UtcDatetime
+
+
+class AuditLogListOut(BaseModel):
+    items: list[AuditLogOut]
+    next_cursor: str | None = None
 
 
 class HealthCheckOut(BaseModel):

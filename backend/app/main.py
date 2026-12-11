@@ -8,13 +8,15 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import storage
+from .audit import audit_requests
 from .config import ROOT_DIR, get_settings
 from .db import Base, SessionLocal, apply_schema_updates, engine
 from .deps import default_tenant, ensure_default_admin
 from .errors import AppError, register_error_handlers
 from .events import delivery_worker
 from .maintenance import recording_cleanup_worker
-from .routers import admin, auth, collaboration, health, meetings, recordings, settings as settings_router, users, webhooks
+from .reminder_service import reminder_worker
+from .routers import admin, ai, audit as audit_router, auth, collaboration, health, meetings, recordings, reminders, settings as settings_router, users, webhooks
 
 logger = logging.getLogger("meetingroom")
 DIST_DIR = ROOT_DIR / "frontend" / "dist"
@@ -35,12 +37,13 @@ async def lifespan(_app: FastAPI):
 
     worker = asyncio.create_task(delivery_worker())
     cleanup_worker = asyncio.create_task(recording_cleanup_worker())
+    meeting_reminder_worker = asyncio.create_task(reminder_worker())
     try:
         yield
     finally:
-        for task in (worker, cleanup_worker):
+        for task in (worker, cleanup_worker, meeting_reminder_worker):
             task.cancel()
-        for task in (worker, cleanup_worker):
+        for task in (worker, cleanup_worker, meeting_reminder_worker):
             try:
                 await task
             except asyncio.CancelledError:
@@ -80,6 +83,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     register_error_handlers(app)
+    app.middleware("http")(audit_requests)
 
     @app.middleware("http")
     async def security_headers(request, call_next):
@@ -94,11 +98,14 @@ def create_app() -> FastAPI:
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(users.router, prefix=API_PREFIX)
     app.include_router(meetings.router, prefix=API_PREFIX)
+    app.include_router(reminders.router, prefix=API_PREFIX)
     app.include_router(collaboration.router, prefix=API_PREFIX)
     app.include_router(recordings.router, prefix=API_PREFIX)
     app.include_router(webhooks.router, prefix=API_PREFIX)
     app.include_router(admin.router, prefix=API_PREFIX)
     app.include_router(settings_router.router, prefix=API_PREFIX)
+    app.include_router(audit_router.router, prefix=API_PREFIX)
+    app.include_router(ai.router, prefix=API_PREFIX)
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_frontend(full_path: str):

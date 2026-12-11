@@ -3,13 +3,14 @@ import json
 import re
 import secrets
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.ai_service import process_recording_ai
 from app.db import SessionLocal
 from app.maintenance import purge_deleted_recordings
-from app.models import Meeting, ParticipantSession, Recording, SystemSetting, utcnow
+from app.models import AIModel, AIUsage, AuditLog, Meeting, MeetingReminder, ParticipantSession, Recording, SystemSetting, utcnow
+from app.reminder_service import process_due_reminders
 from app.routers.webhooks import _handle_livekit_event
 from app.security import client_ip, encrypt, sign
 
@@ -871,8 +872,8 @@ def test_ai_transcript_and_summary_are_saved(client, staff_headers, monkeypatch)
         db.commit()
 
     monkeypatch.setattr("app.ai_service.storage.download_file", lambda key, path: None)
-    monkeypatch.setattr("app.ai_service._transcribe", lambda settings, path: "会议转录内容")
-    monkeypatch.setattr("app.ai_service._summarize", lambda settings, transcript: "会议摘要与行动项")
+    monkeypatch.setattr("app.ai_service._transcribe", lambda *_args: "会议转录内容")
+    monkeypatch.setattr("app.ai_service._summarize", lambda *_args: "会议摘要与行动项")
     process_recording_ai(recording_id)
     with SessionLocal() as db:
         recording = db.get(Recording, recording_id)
@@ -1240,3 +1241,157 @@ def test_meeting_invitations_for_users_and_external_emails(client, staff_headers
         json={"title": "无效邀请", "host_name": "主持人", "external_emails": ["invalid-email"]},
     )
     assert invalid.status_code == 422
+
+
+def test_meeting_schedule_and_weekly_recurrence(client, staff_headers):
+    start = datetime(2027, 1, 4, 9, 0, tzinfo=timezone(timedelta(hours=8)))
+    created = client.post("/api/v1/meetings", headers=staff_headers, json={
+        "title": "每周项目例会",
+        "host_name": "主持人",
+        "scheduled_start_at": start.isoformat(),
+        "scheduled_end_at": (start + timedelta(hours=1)).isoformat(),
+        "recurrence": "weekly",
+        "recurrence_until": "2027-01-25T23:59:00+08:00",
+        "reminder_minutes": [15],
+    })
+    assert created.status_code == 201, created.text
+    first = created.json()
+    assert first["recurrence"] == "weekly"
+    assert first["scheduled_end_at"] > first["scheduled_start_at"]
+    with SessionLocal() as db:
+        occurrences = db.query(Meeting).filter(Meeting.series_id == first["series_id"]).order_by(Meeting.scheduled_start_at).all()
+        assert len(occurrences) == 4
+        assert len({item.meeting_code for item in occurrences}) == 4
+        assert all(item.status == "scheduled" for item in occurrences)
+        assert all(item.scheduled_end_at is not None for item in occurrences)
+
+    changed_start = start + timedelta(days=1)
+    updated = client.patch(f"/api/v1/meetings/{first['meeting_code']}", headers=staff_headers, json={
+        "scheduled_start_at": changed_start.isoformat(),
+        "scheduled_end_at": (changed_start + timedelta(minutes=90)).isoformat(),
+        "description": "调整后的单场日程",
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["description"] == "调整后的单场日程"
+    invalid = client.patch(f"/api/v1/meetings/{first['meeting_code']}", headers=staff_headers, json={
+        "scheduled_start_at": changed_start.isoformat(),
+        "scheduled_end_at": changed_start.isoformat(),
+    })
+    assert invalid.status_code == 422
+
+
+def test_monthly_recurrence_preserves_month_end_rule(client, staff_headers):
+    created = client.post("/api/v1/meetings", headers=staff_headers, json={
+        "title": "月末经营会",
+        "host_name": "主持人",
+        "scheduled_start_at": "2027-01-31T10:00:00+08:00",
+        "scheduled_end_at": "2027-01-31T11:00:00+08:00",
+        "recurrence": "monthly",
+        "recurrence_until": "2027-03-31T23:59:00+08:00",
+    })
+    assert created.status_code == 201, created.text
+    with SessionLocal() as db:
+        occurrences = db.query(Meeting).filter(Meeting.series_id == created.json()["series_id"]).order_by(Meeting.scheduled_start_at).all()
+        assert len(occurrences) == 3
+        assert occurrences[1].scheduled_start_at.day == 28
+        assert occurrences[2].scheduled_start_at.day == 31
+
+
+def test_email_and_desktop_reminders_are_delivered_and_acknowledged(client, staff_headers, monkeypatch):
+    invited = client.post("/api/v1/users", headers=staff_headers, json={
+        "username": "reminder_user",
+        "display_name": "提醒用户",
+        "email": "reminder@hmvic.cn",
+        "password": "reminder-password",
+        "role": "operator",
+    }).json()
+    start = datetime.now(timezone.utc) + timedelta(minutes=10)
+    sent = []
+    monkeypatch.setattr("app.reminder_service.send_email", lambda settings, recipient, subject, content: sent.append((recipient, subject, content)))
+    created = client.post("/api/v1/meetings", headers=staff_headers, json={
+        "title": "提醒测试会议",
+        "host_name": "主持人",
+        "participant_user_ids": [invited["id"]],
+        "scheduled_start_at": start.isoformat(),
+        "scheduled_end_at": (start + timedelta(hours=1)).isoformat(),
+        "reminder_minutes": [5],
+        "email_reminder": True,
+        "desktop_reminder": True,
+    })
+    assert created.status_code == 201, created.text
+    with SessionLocal() as db:
+        db.query(MeetingReminder).filter(MeetingReminder.meeting_id == created.json()["id"]).update({"remind_at": utcnow() - timedelta(minutes=1)})
+        db.commit()
+    import asyncio
+    asyncio.run(process_due_reminders())
+    assert any(item[0] == "reminder@hmvic.cn" and created.json()["meeting_code"] in item[2] for item in sent)
+
+    headers = login_headers(client, "reminder_user", "reminder-password")
+    reminders = client.get("/api/v1/reminders", headers=headers)
+    assert reminders.status_code == 200, reminders.text
+    item = next(item for item in reminders.json()["items"] if item["meeting_code"] == created.json()["meeting_code"])
+    assert client.post(f"/api/v1/reminders/{item['id']}/ack", headers=headers).status_code == 204
+    remaining = client.get("/api/v1/reminders", headers=headers).json()["items"]
+    assert all(row["id"] != item["id"] for row in remaining)
+
+
+def test_audit_logs_filters_permissions_and_csv_export(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers, "审计目标会议")
+    logs = client.get("/api/v1/audit/logs", headers=staff_headers, params={"action": "meetings", "limit": 100})
+    assert logs.status_code == 200, logs.text
+    match = next(item for item in logs.json()["items"] if item["action"] == "POST /api/v1/meetings" and item["detail"]["status_code"] == 201)
+    assert match["actor_name"] == "系统管理员"
+    assert "password" not in str(match["detail"]).lower()
+
+    exported = client.get("/api/v1/audit/export", headers=staff_headers, params={"action": "meetings"})
+    assert exported.status_code == 200
+    assert exported.headers["content-type"].startswith("text/csv")
+    assert "POST /api/v1/meetings" in exported.content.decode("utf-8-sig")
+    assert meeting["password"] not in exported.content.decode("utf-8-sig")
+
+    created = client.post("/api/v1/users", headers=staff_headers, json={"username": "audit_reader", "display_name": "普通用户", "password": "audit-password", "role": "operator"})
+    assert created.status_code == 201
+    operator_headers = login_headers(client, "audit_reader", "audit-password")
+    assert client.get("/api/v1/audit/logs", headers=operator_headers).status_code == 403
+
+
+def test_multiple_ai_models_defaults_and_usage(client, staff_headers, monkeypatch):
+    first = client.post("/api/v1/ai/models", headers=staff_headers, json={
+        "name": "纪要主模型",
+        "provider": "openai",
+        "base_url": "https://api.example.com/v1",
+        "api_key": "model-secret-one",
+        "model": "minutes-model",
+        "default_minutes": True,
+        "default_assistant": True,
+    })
+    assert first.status_code == 201, first.text
+    second = client.post("/api/v1/ai/models", headers=staff_headers, json={
+        "name": "备用模型",
+        "provider": "custom",
+        "base_url": "https://backup.example.com/v1",
+        "api_key": "model-secret-two",
+        "model": "backup-model",
+        "default_minutes": True,
+        "default_transcription": True,
+    })
+    assert second.status_code == 201, second.text
+    models = client.get("/api/v1/ai/models", headers=staff_headers).json()["items"]
+    default_minutes = [item for item in models if item["default_minutes"]]
+    assert len(default_minutes) == 1 and default_minutes[0]["id"] == second.json()["id"]
+    assert all("api_key" not in item and "api_key_enc" not in item for item in models)
+    assert next(item for item in models if item["id"] == second.json()["id"])["default_transcription"] is True
+
+    monkeypatch.setattr("app.routers.ai.test_model_connection", lambda model: ("连接成功", {"usage": {"prompt_tokens": 8, "completion_tokens": 3, "total_tokens": 11}}, 125))
+    tested = client.post(f"/api/v1/ai/models/{second.json()['id']}/test", headers=staff_headers)
+    assert tested.status_code == 200, tested.text
+    today = utcnow().date().isoformat()
+    usage = client.get("/api/v1/ai/usage", headers=staff_headers, params={"from": today, "to": today})
+    assert usage.status_code == 200, usage.text
+    recent = next(item for item in usage.json()["recent"] if item["model_name"] == "backup-model")
+    assert recent["total_tokens"] == 11 and recent["latency_ms"] == 125
+    assert client.delete(f"/api/v1/ai/models/{second.json()['id']}", headers=staff_headers).status_code == 409
+    disabled = client.patch(f"/api/v1/ai/models/{second.json()['id']}", headers=staff_headers, json={"enabled": False})
+    assert disabled.status_code == 200
+    assert disabled.json()["default_minutes"] is False
+    assert disabled.json()["default_transcription"] is False

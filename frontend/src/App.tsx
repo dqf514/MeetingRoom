@@ -4,6 +4,7 @@ import { AuthProvider } from './components/AuthProvider';
 import { ConsoleLayout } from './components/ConsoleLayout';
 import { PageTitleProvider } from './components/PageTitle';
 import { RequireAuth } from './components/RequireAuth';
+import { ReminderCenter } from './components/ReminderCenter';
 import { ThemeProvider } from './components/ThemeProvider';
 import { TopBar } from './components/TopBar';
 import { Loading } from './components/ui';
@@ -73,6 +74,7 @@ export default function App() {
         <div className="flex h-full min-h-0 flex-col bg-bg text-ink">
           <a href="#main-content" className="skip-link">跳到主要内容</a>
           <TopBar />
+          <ReminderCenter />
           <Main />
         </div>
         </AuthProvider>

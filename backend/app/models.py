@@ -130,6 +130,31 @@ class Meeting(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    scheduled_start_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    scheduled_end_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    recurrence: Mapped[str] = mapped_column(String(16), default="none")
+    recurrence_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    series_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    reminder_minutes: Mapped[list[int]] = mapped_column(JSON, default=lambda: [15])
+    email_reminder: Mapped[bool] = mapped_column(Boolean, default=True)
+    desktop_reminder: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class MeetingReminder(Base):
+    __tablename__ = "meeting_reminders"
+    __table_args__ = (Index("ix_reminders_due", "status", "channel", "remind_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    meeting_id: Mapped[str] = mapped_column(ForeignKey("meetings.id"), index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    email: Mapped[str] = mapped_column(String(320), default="")
+    channel: Mapped[str] = mapped_column(String(16))
+    remind_at: Mapped[datetime] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")
 
 
 class ParticipantSession(Base):
@@ -228,6 +253,60 @@ class SystemSetting(Base):
     ai_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     transcription_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     summary_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class AIModel(Base):
+    __tablename__ = "ai_models"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    provider: Mapped[str] = mapped_column(String(32), default="custom")
+    base_url: Mapped[str] = mapped_column(String(512))
+    api_key_enc: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(128))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    default_minutes: Mapped[bool] = mapped_column(Boolean, default=False)
+    default_transcription: Mapped[bool] = mapped_column(Boolean, default=False)
+    default_assistant: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class AIUsage(Base):
+    __tablename__ = "ai_usage"
+    __table_args__ = (Index("ix_ai_usage_tenant_created", "tenant_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    model_id: Mapped[str | None] = mapped_column(ForeignKey("ai_models.id"), nullable=True, index=True)
+    model_name: Mapped[str] = mapped_column(String(128))
+    purpose: Mapped[str] = mapped_column(String(32), index=True)
+    recording_id: Mapped[str | None] = mapped_column(ForeignKey("recordings.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(16))
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    __table_args__ = (Index("ix_audit_tenant_created", "tenant_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    actor_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    actor_name: Mapped[str] = mapped_column(String(100), default="系统")
+    actor_role: Mapped[str] = mapped_column(String(32), default="system")
+    action: Mapped[str] = mapped_column(String(200), index=True)
+    target_type: Mapped[str] = mapped_column(String(64), default="")
+    target_id: Mapped[str] = mapped_column(String(128), default="")
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    ip_address: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class WebhookSubscription(Base):

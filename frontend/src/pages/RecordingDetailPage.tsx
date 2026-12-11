@@ -1,7 +1,7 @@
 import { ArrowLeft, FileVideo, KeyRound, Sparkles, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { deleteRecording, getRecording } from '../api/endpoints';
+import { deleteRecording, generateRecordingAI, getRecording } from '../api/endpoints';
 import type { Recording } from '../api/types';
 import { AuthDialog } from '../components/AuthDialog';
 import { useAuth } from '../components/AuthProvider';
@@ -26,6 +26,7 @@ export default function RecordingDetailPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [generating, setGenerating] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -55,6 +56,21 @@ export default function RecordingDetailPage() {
     const timer = window.setInterval(() => void load(), 5000);
     return () => window.clearInterval(timer);
   }, [recording?.ai_status, load]);
+
+  async function generateAI() {
+    if (!recording) return;
+    setGenerating(true);
+    setError('');
+    try {
+      const hostToken = resolveHostToken(recording.meeting_code) || routeHostToken || getDefaultHostToken();
+      await generateRecordingAI(recording.id, hostToken, accessCode);
+      setRecording({ ...recording, ai_status: 'processing', ai_error: null });
+    } catch (requestError) {
+      setError(describeError(requestError));
+    } finally {
+      setGenerating(false);
+    }
+  }
 
   async function remove() {
     if (!recording) return;
@@ -125,12 +141,13 @@ export default function RecordingDetailPage() {
         {recording.error ? <p className="mt-4 rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger-soft">{recording.error}</p> : null}
       </Panel>
 
-      {recording.ai_status !== 'idle' || recording.transcript || recording.summary ? (
-        <Panel title={<span className="inline-flex items-center gap-2"><Sparkles aria-hidden="true" className="h-4 w-4 text-link" />AI 会议纪要</span>} description="由系统管理员配置的模型生成，请人工复核">
+      {recording.status === 'completed' || recording.ai_status !== 'idle' || recording.transcript || recording.summary ? (
+        <Panel title={<span className="inline-flex items-center gap-2"><Sparkles aria-hidden="true" className="h-4 w-4 text-link" />AI 会议纪要</span>} description="整合会议资料、协作活动与语音转录，请人工复核" actions={recording.status === 'completed' && recording.ai_status !== 'processing' ? <Button variant="subtle" size="sm" busy={generating} icon={<Sparkles aria-hidden="true" className="h-4 w-4" />} onClick={() => void generateAI()}>{recording.summary || recording.transcript ? '重新生成' : '生成纪要'}</Button> : null}>
           {recording.ai_status === 'processing' ? <p className="text-sm text-ink-dim">正在转录和整理会议内容，页面每 5 秒自动更新…</p> : null}
           {recording.ai_status === 'failed' ? <ErrorText>{recording.ai_error || 'AI 处理失败，可稍后重试'}</ErrorText> : null}
           {recording.summary ? <article className="whitespace-pre-wrap break-words text-sm leading-7 text-ink">{recording.summary}</article> : null}
           {recording.transcript ? <details className="mt-4 rounded-xl border border-line bg-bg/50 p-4"><summary className="cursor-pointer text-sm font-medium text-ink">查看语音转录</summary><pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words font-sans text-sm leading-7 text-ink-dim">{recording.transcript}</pre></details> : null}
+          {recording.ai_status === 'idle' && !recording.summary && !recording.transcript ? <p className="text-sm text-ink-dim">点击“生成纪要”，系统将使用默认模型整理此会议。</p> : null}
           {recording.ai_status === 'completed' && !recording.summary && !recording.transcript ? <p className="text-sm text-ink-dim">AI 处理已完成，但没有可显示的文字内容。</p> : null}
         </Panel>
       ) : null}

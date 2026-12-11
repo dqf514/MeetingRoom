@@ -8,7 +8,7 @@ from ..db import get_db
 from ..deps import Auth, admin_auth, default_tenant
 from ..mailer import send_email
 from ..errors import AppError
-from ..models import SystemSetting
+from ..models import AIModel, SystemSetting
 from ..schemas import AITestOut, EmailTestRequest, MediaPolicyOut, SystemSettingOut, SystemSettingUpdate
 from ..security import encrypt
 from ..settings_service import get_system_settings
@@ -101,7 +101,13 @@ async def update_settings(payload: SystemSettingUpdate, auth: Auth = Depends(adm
     if payload.api_key:
         settings.ai_api_key_enc = encrypt(payload.api_key)
     if settings.ai_enabled and not settings.ai_api_key_enc:
-        raise AppError("ai_not_configured", "启用 AI 前请填写 API Key", 422)
+        has_default_model = db.query(AIModel).filter(
+            AIModel.tenant_id == auth.tenant_id,
+            AIModel.enabled.is_(True),
+            (AIModel.default_minutes | AIModel.default_transcription | AIModel.default_assistant),
+        ).first()
+        if has_default_model is None:
+            raise AppError("ai_not_configured", "启用 AI 前请先配置默认模型", 422)
     db.commit()
     return settings_out(settings)
 

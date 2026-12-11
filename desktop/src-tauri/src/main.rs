@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
 
 fn annotation_url(query: &str) -> WebviewUrl {
     #[cfg(debug_assertions)]
@@ -23,6 +24,11 @@ fn fit_overlay(app: &AppHandle) -> Result<(), String> {
     overlay.set_size(PhysicalSize::new(size.width, size.height)).map_err(|error| error.to_string())?;
     overlay.set_ignore_cursor_events(true).map_err(|error| error.to_string())?;
     overlay.show().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn show_meeting_notification(app: AppHandle, title: String, body: String) -> Result<(), String> {
+    app.notification().builder().title(title).body(body).show().map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -106,7 +112,8 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_http::init())
-        .invoke_handler(tauri::generate_handler![fit_overlay_command, dock_toolbar, undock_toolbar, open_annotation_tools, close_annotation_tools, set_overlay_interactive])
+        .plugin(tauri_plugin_notification::init())
+        .invoke_handler(tauri::generate_handler![show_meeting_notification, fit_overlay_command, dock_toolbar, undock_toolbar, open_annotation_tools, close_annotation_tools, set_overlay_interactive])
         .setup(|app| {
             let main_window = app.get_webview_window("main").ok_or("主窗口不存在")?;
             let handle = app.handle().clone();

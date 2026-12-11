@@ -28,7 +28,8 @@ from ..deps import (
 from ..errors import AppError
 from ..events import emit
 from ..mailer import send_email
-from ..models import Meeting, MeetingInvitation, ParticipantSession, Recording, Tenant, User, new_id, utcnow
+from ..models import Meeting, MeetingInvitation, MeetingReminder, ParticipantSession, Recording, Tenant, User, new_id, utcnow
+from ..scheduling import DEFAULT_TIMEZONE, normalize_reminders, occurrence_starts, schedule_values
 from ..settings_service import get_system_settings
 from ..pagination import decode_cursor, encode_cursor
 from ..schemas import (
@@ -84,6 +85,14 @@ def meeting_out(meeting: Meeting, db: Session | None = None) -> MeetingOut:
         started_at=meeting.started_at,
         ended_at=meeting.ended_at,
         expires_at=meeting.expires_at,
+        scheduled_start_at=meeting.scheduled_start_at or meeting.created_at,
+        scheduled_end_at=meeting.scheduled_end_at,
+        recurrence=meeting.recurrence or "none",
+        recurrence_until=meeting.recurrence_until,
+        series_id=meeting.series_id,
+        reminder_minutes=meeting.reminder_minutes or [15],
+        email_reminder=meeting.email_reminder,
+        desktop_reminder=meeting.desktop_reminder,
         join_url=f"{get_settings().web_base_url.rstrip('/')}/m/{meeting.meeting_code}",
     )
 
@@ -145,6 +154,10 @@ def _send_meeting_invitations(meeting_id: str, password: str) -> None:
                 invitation.error = "用户未配置邮箱"
                 continue
             content = f"邀请你参加 MeetingRoom 视频会议。\n\n会议主题：{meeting.title}\n会议号：{meeting.meeting_code}\n"
+            if meeting.scheduled_start_at:
+                content += f"会议时间：{_format_schedule(meeting)}\n"
+            if meeting.recurrence != "none":
+                content += f"周期规则：{'每周' if meeting.recurrence == 'weekly' else '每月'}重复，各场次可从会议控制台查看\n"
             if meeting.description:
                 content += f"会议说明：{meeting.description}\n"
             if password:
@@ -157,6 +170,54 @@ def _send_meeting_invitations(meeting_id: str, password: str) -> None:
             except (OSError, ValueError, RuntimeError) as exc:
                 invitation.error = str(exc)
         db.commit()
+
+
+def _format_schedule(meeting: Meeting) -> str:
+    if not meeting.scheduled_start_at or not meeting.scheduled_end_at:
+        return "时间待定"
+    start = meeting.scheduled_start_at.replace(tzinfo=timezone.utc).astimezone(DEFAULT_TIMEZONE)
+    end = meeting.scheduled_end_at.replace(tzinfo=timezone.utc).astimezone(DEFAULT_TIMEZONE)
+    return f"{start:%Y-%m-%d %H:%M}–{end:%H:%M}（北京时间）"
+
+
+def _add_invitations(db: Session, meeting: Meeting, users: list[User], external_emails: list[str]) -> list[MeetingInvitation]:
+    invitations = [
+        MeetingInvitation(tenant_id=meeting.tenant_id, meeting_id=meeting.id, user_id=user.id, email=user.email)
+        for user in users
+    ]
+    invitations.extend(MeetingInvitation(tenant_id=meeting.tenant_id, meeting_id=meeting.id, email=email) for email in external_emails)
+    db.add_all(invitations)
+    db.flush()
+    return invitations
+
+
+def _schedule_reminders(db: Session, meeting: Meeting, invitations: list[MeetingInvitation], owner_id: str | None) -> None:
+    if not meeting.scheduled_start_at:
+        return
+    now = utcnow()
+    rows: list[MeetingReminder] = []
+    covered_users: set[str] = set()
+    for invitation in invitations:
+        for minute in meeting.reminder_minutes or []:
+            remind_at = meeting.scheduled_start_at - timedelta(minutes=minute)
+            if remind_at < now - timedelta(minutes=1):
+                continue
+            if meeting.email_reminder and invitation.email:
+                rows.append(MeetingReminder(tenant_id=meeting.tenant_id, meeting_id=meeting.id, user_id=invitation.user_id, email=invitation.email, channel="email", remind_at=remind_at))
+            if meeting.desktop_reminder and invitation.user_id:
+                rows.append(MeetingReminder(tenant_id=meeting.tenant_id, meeting_id=meeting.id, user_id=invitation.user_id, channel="desktop", remind_at=remind_at))
+                covered_users.add(invitation.user_id)
+    if owner_id and owner_id not in covered_users:
+        owner = db.get(User, owner_id)
+        for minute in meeting.reminder_minutes or []:
+            remind_at = meeting.scheduled_start_at - timedelta(minutes=minute)
+            if remind_at < now - timedelta(minutes=1):
+                continue
+            if meeting.desktop_reminder:
+                rows.append(MeetingReminder(tenant_id=meeting.tenant_id, meeting_id=meeting.id, user_id=owner_id, channel="desktop", remind_at=remind_at))
+            if meeting.email_reminder and owner and owner.email:
+                rows.append(MeetingReminder(tenant_id=meeting.tenant_id, meeting_id=meeting.id, user_id=owner_id, email=owner.email, channel="email", remind_at=remind_at))
+    db.add_all(rows)
 
 
 @router.post("", response_model=MeetingCreatedOut, status_code=201)
@@ -174,7 +235,6 @@ async def create_meeting(
         return JSONResponse(cached.response_body, status_code=cached.response_status)
 
     tenant = db.get(Tenant, auth.tenant_id) or default_tenant(db)
-    code = _generate_code(db)
     password = f"{secrets.randbelow(1_000_000):06d}" if payload.password_required else ""
     host_token = secrets.token_urlsafe(24)
     settings = get_settings()
@@ -189,22 +249,8 @@ async def create_meeting(
     if not host_name.strip():
         raise AppError("invalid_host", "请选择主持人账号或填写主持人姓名", 422)
 
-    meeting = Meeting(
-        tenant_id=tenant.id,
-        meeting_code=code,
-        password_hash=hash_secret(password) if password else "",
-        host_token_hash=hash_secret(host_token),
-        owner_id=owner_id,
-        title=payload.title,
-        description=payload.description.strip(),
-        host_name=host_name,
-        room_name=f"t_{tenant.slug}_{code}",
-        status="scheduled",
-        screen_share_enabled=payload.screen_share_enabled,
-        recording_enabled=payload.recording_enabled,
-        max_participants=payload.max_participants,
-        expires_at=utcnow() + timedelta(hours=settings.meeting_ttl_hours),
-    )
+    scheduled_start, scheduled_end, recurrence_until = schedule_values(payload.scheduled_start_at, payload.scheduled_end_at, payload.recurrence, payload.recurrence_until)
+    reminder_minutes = normalize_reminders(payload.reminder_minutes)
     participant_ids = list(dict.fromkeys(payload.participant_user_ids))
     invited_users = db.query(User).filter(User.id.in_(participant_ids), User.tenant_id == tenant.id, User.active.is_(True)).all() if participant_ids else []
     if len(invited_users) != len(participant_ids):
@@ -215,14 +261,46 @@ async def create_meeting(
     internal_emails = {user.email for user in invited_users if user.email}
     external_emails = [email for email in external_emails if email not in internal_emails]
     invited_count = len(invited_users) + len(external_emails)
-    if invited_count + 1 > meeting.max_participants:
+    if invited_count + 1 > payload.max_participants:
         raise AppError("too_many_invitees", "邀请人数超过会议人数上限", 422)
-    db.add(meeting)
-    db.flush()
-    for invited_user in invited_users:
-        db.add(MeetingInvitation(tenant_id=tenant.id, meeting_id=meeting.id, user_id=invited_user.id, email=invited_user.email))
-    for email in external_emails:
-        db.add(MeetingInvitation(tenant_id=tenant.id, meeting_id=meeting.id, email=email))
+
+    starts = occurrence_starts(scheduled_start, payload.recurrence, recurrence_until)
+    duration = scheduled_end - scheduled_start
+    series_id = new_id() if payload.recurrence != "none" else None
+    meeting = None
+    for index, occurrence_start in enumerate(starts):
+        code = _generate_code(db)
+        occurrence_token = host_token if index == 0 else secrets.token_urlsafe(24)
+        occurrence = Meeting(
+            tenant_id=tenant.id,
+            meeting_code=code,
+            password_hash=hash_secret(password) if password else "",
+            host_token_hash=hash_secret(occurrence_token),
+            owner_id=owner_id,
+            title=payload.title,
+            description=payload.description.strip(),
+            host_name=host_name,
+            room_name=f"t_{tenant.slug}_{code}",
+            status="scheduled",
+            screen_share_enabled=payload.screen_share_enabled,
+            recording_enabled=payload.recording_enabled,
+            max_participants=payload.max_participants,
+            scheduled_start_at=occurrence_start,
+            scheduled_end_at=occurrence_start + duration,
+            recurrence=payload.recurrence,
+            recurrence_until=recurrence_until,
+            series_id=series_id,
+            reminder_minutes=reminder_minutes,
+            email_reminder=payload.email_reminder,
+            desktop_reminder=payload.desktop_reminder,
+            expires_at=occurrence_start + duration + timedelta(hours=settings.meeting_ttl_hours),
+        )
+        db.add(occurrence)
+        db.flush()
+        invitations = _add_invitations(db, occurrence, invited_users, external_emails)
+        _schedule_reminders(db, occurrence, invitations, owner_id)
+        if index == 0:
+            meeting = occurrence
     db.commit()
     db.refresh(meeting)
     if invited_count:
@@ -250,7 +328,8 @@ async def list_meetings(
     if status:
         query = query.filter(Meeting.status == status)
     offset = decode_cursor(cursor)
-    items = query.order_by(Meeting.created_at.desc(), Meeting.id.desc()).offset(offset).limit(limit + 1).all()
+    ordering = (Meeting.scheduled_start_at.asc(), Meeting.id.asc()) if status == "scheduled" else (Meeting.created_at.desc(), Meeting.id.desc())
+    items = query.order_by(*ordering).offset(offset).limit(limit + 1).all()
     window = items[:limit]
     next_cursor = encode_cursor(offset + limit) if len(items) > limit else None
     return MeetingListOut(items=[meeting_out(item, db) for item in window], next_cursor=next_cursor)
@@ -414,6 +493,25 @@ async def update_meeting(
         meeting.screen_share_enabled = payload.screen_share_enabled
     if payload.recording_enabled is not None:
         meeting.recording_enabled = payload.recording_enabled
+    if payload.description is not None:
+        meeting.description = payload.description.strip()
+    schedule_changed = payload.scheduled_start_at is not None or payload.scheduled_end_at is not None
+    reminders_changed = schedule_changed or payload.reminder_minutes is not None or payload.email_reminder is not None or payload.desktop_reminder is not None
+    if schedule_changed:
+        start, end, _ = schedule_values(payload.scheduled_start_at or meeting.scheduled_start_at, payload.scheduled_end_at or meeting.scheduled_end_at)
+        meeting.scheduled_start_at = start
+        meeting.scheduled_end_at = end
+        meeting.expires_at = end + timedelta(hours=get_settings().meeting_ttl_hours)
+    if payload.reminder_minutes is not None:
+        meeting.reminder_minutes = normalize_reminders(payload.reminder_minutes)
+    if payload.email_reminder is not None:
+        meeting.email_reminder = payload.email_reminder
+    if payload.desktop_reminder is not None:
+        meeting.desktop_reminder = payload.desktop_reminder
+    if reminders_changed:
+        db.query(MeetingReminder).filter(MeetingReminder.meeting_id == meeting.id, MeetingReminder.status.in_(["pending", "ready"])).delete(synchronize_session=False)
+        invitations = db.query(MeetingInvitation).filter(MeetingInvitation.meeting_id == meeting.id).all()
+        _schedule_reminders(db, meeting, invitations, meeting.owner_id)
     db.commit()
     db.refresh(meeting)
     return meeting_out(meeting, db)

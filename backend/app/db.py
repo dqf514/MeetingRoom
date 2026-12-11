@@ -47,6 +47,14 @@ def apply_schema_updates() -> None:
             "annotation_owner_identity": "VARCHAR(128)",
             "recording_enabled": "BOOLEAN DEFAULT 1",
             "recording_auto_started": "BOOLEAN DEFAULT 0",
+            "scheduled_start_at": "DATETIME",
+            "scheduled_end_at": "DATETIME",
+            "recurrence": "VARCHAR(16) DEFAULT 'none'",
+            "recurrence_until": "DATETIME",
+            "series_id": "VARCHAR(32)",
+            "reminder_minutes": "JSON DEFAULT '[15]'",
+            "email_reminder": "BOOLEAN DEFAULT 1",
+            "desktop_reminder": "BOOLEAN DEFAULT 1",
         },
         "system_settings": {
             "allowed_email_domains": "JSON DEFAULT '[\"hmvic.cn\"]'",
@@ -64,6 +72,14 @@ def apply_schema_updates() -> None:
             "smtp_username": "VARCHAR(320) DEFAULT ''",
             "smtp_password_enc": "TEXT DEFAULT ''",
             "smtp_from_name": "VARCHAR(128) DEFAULT 'MeetingRoom'",
+            "ai_provider": "VARCHAR(32) DEFAULT 'openai'",
+            "ai_base_url": "VARCHAR(512) DEFAULT 'https://api.openai.com/v1'",
+            "ai_api_key_enc": "TEXT DEFAULT ''",
+            "ai_model": "VARCHAR(128) DEFAULT 'gpt-4o-mini'",
+            "ai_transcription_model": "VARCHAR(128) DEFAULT 'whisper-1'",
+            "ai_enabled": "BOOLEAN DEFAULT 0",
+            "transcription_enabled": "BOOLEAN DEFAULT 1",
+            "summary_enabled": "BOOLEAN DEFAULT 1",
         },
         "recordings": {
             "deleted_at": "DATETIME",
@@ -81,6 +97,8 @@ def apply_schema_updates() -> None:
                     connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
         connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_recordings_deleted_at ON recordings (deleted_at)")
         connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_meetings_owner_id ON meetings (owner_id)")
+        connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_meetings_scheduled_start_at ON meetings (scheduled_start_at)")
+        connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_meetings_series_id ON meetings (series_id)")
 
 
 def get_db():

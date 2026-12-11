@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from .. import lk, storage
+from ..ai_service import schedule_recording_ai
 from ..config import get_settings
 from ..db import get_db
 from ..deps import (
@@ -19,6 +20,7 @@ from ..events import emit
 from ..models import Meeting, Recording, Tenant, new_id, utcnow
 from ..pagination import decode_cursor, encode_cursor
 from ..schemas import RecordingCreate, RecordingListOut, RecordingOut
+from ..settings_service import get_system_settings
 
 router = APIRouter(tags=["recordings"])
 
@@ -167,6 +169,20 @@ async def stop_recording(recording: Recording = Depends(recording_admin), db: Se
     db.commit()
     meeting = db.get(Meeting, recording.meeting_id)
     return recording_out(recording, meeting.meeting_code if meeting else "")
+
+
+@router.post("/recordings/{recording_id}/ai", status_code=202)
+async def generate_recording_ai(recording: Recording = Depends(recording_admin), db: Session = Depends(get_db)):
+    if recording.status != "completed":
+        raise AppError("recording_not_completed", "录制完成后才能生成 AI 会议纪要", 409)
+    settings = get_system_settings(db, recording.tenant_id)
+    if not settings.ai_enabled or (not settings.transcription_enabled and not settings.summary_enabled):
+        raise AppError("ai_disabled", "请先在 AI 与模型页面启用 AI 处理", 422)
+    recording.ai_status = "processing"
+    recording.ai_error = None
+    db.commit()
+    schedule_recording_ai(recording.id)
+    return {"ok": True}
 
 
 @router.delete("/recordings/{recording_id}", status_code=204)

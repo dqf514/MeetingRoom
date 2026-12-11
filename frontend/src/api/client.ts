@@ -37,6 +37,7 @@ export type RequestOptions = {
   idempotencyKey?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  responseType?: 'json' | 'blob';
 };
 
 function buildQuery(query?: Record<string, QueryValue>): string {
@@ -126,6 +127,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     idempotencyKey,
     timeoutMs = 20000,
     signal,
+    responseType = 'json',
   } = options;
   const url = `${base ?? getApiBase()}${path}${buildQuery(query)}`;
 
@@ -167,6 +169,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   if (res.status === 204) return undefined as T;
+  if (responseType === 'blob') return await res.blob() as T;
   const text = await res.text();
   if (!text) return undefined as T;
   try {
