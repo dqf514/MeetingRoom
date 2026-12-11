@@ -37,6 +37,7 @@ export function TopBar() {
   }, [menuOpen]);
 
   if (pathname.startsWith('/m/') || !user) return null;
+  const accountName = user.display_name.trim() || user.username;
 
   return (
     <>
@@ -50,14 +51,15 @@ export function TopBar() {
         <div ref={accountRef} className="relative ml-auto">
           <button
             type="button"
-            className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-confirm/20 bg-confirm/10 text-link outline-none transition hover:border-focus hover:bg-confirm/15 focus-visible:ring-2 focus-visible:ring-focus"
-            aria-label="账号菜单"
+            className="flex h-11 max-w-40 cursor-pointer items-center gap-2 rounded-full border border-confirm/20 bg-confirm/10 py-1.5 pl-1.5 pr-3.5 text-link outline-none transition hover:border-focus hover:bg-confirm/15 focus-visible:ring-2 focus-visible:ring-focus sm:max-w-56"
+            aria-label={`账号菜单：${accountName}`}
             aria-expanded={menuOpen}
             aria-controls="account-menu"
-            title="账号菜单"
+            title={accountName}
             onClick={() => setMenuOpen((current) => !current)}
           >
-            <UserRound aria-hidden="true" className="h-5 w-5" />
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-panel"><UserRound aria-hidden="true" className="h-4.5 w-4.5" /></span>
+            <span className="truncate text-sm font-medium text-ink">{accountName}</span>
           </button>
           {menuOpen ? (
             <div id="account-menu" role="menu" className="absolute right-0 top-[calc(100%+8px)] w-52 rounded-2xl border border-line bg-panel p-2 shadow-xl shadow-black/10">

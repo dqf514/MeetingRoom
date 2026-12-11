@@ -245,6 +245,7 @@ export default function DashboardPage() {
                 <tbody>
                   {recent.map((meeting) => {
                     const status = meetingStatusMeta(meeting.status);
+                    const canManage = user?.role === 'admin' || meeting.owner_id === user?.id;
                     return (
                       <tr key={meeting.id} className="transition-colors hover:bg-panel-2/40">
                         <td className={tdClass}>
@@ -257,7 +258,7 @@ export default function DashboardPage() {
                         <td className={`${tdClass} text-ink-dim`}>{formatDateTime(meeting.created_at)}</td>
                         <td className={tdClass}><div className="flex justify-end gap-2">
                           <Button variant={meeting.status === 'ended' ? 'subtle' : 'go'} size="xs" onClick={() => navigate(`/m/${meeting.meeting_code}`)}>{meeting.status === 'ended' ? '查看' : '进入'}</Button>
-                          {meeting.status !== 'ended' ? <Button variant="subtle" size="xs" onClick={() => setEditingMeeting(meeting)}>编辑</Button> : null}
+                          {meeting.status !== 'ended' && canManage ? <Button variant="subtle" size="xs" onClick={() => setEditingMeeting(meeting)}>编辑</Button> : null}
                           <CopyButton value={meeting.join_url} label="复制链接" />
                         </div></td>
                       </tr>
@@ -269,6 +270,7 @@ export default function DashboardPage() {
             <div className="divide-y divide-line/70 md:hidden">
               {recent.map((meeting) => {
                 const status = meetingStatusMeta(meeting.status);
+                const canManage = user?.role === 'admin' || meeting.owner_id === user?.id;
                 return (
                   <article key={meeting.id} className="p-4">
                     <div className="flex items-start gap-3">
@@ -278,7 +280,7 @@ export default function DashboardPage() {
                     <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-dim"><span>{meeting.host_name}</span><span>{formatDateTime(meeting.created_at)}</span></div>
                     <div className="mt-4 flex gap-2">
                       <Button variant={meeting.status === 'ended' ? 'subtle' : 'go'} size="sm" className="flex-1" onClick={() => navigate(`/m/${meeting.meeting_code}`)}>{meeting.status === 'ended' ? '查看' : '进入'}</Button>
-                      {meeting.status !== 'ended' ? <Button variant="subtle" size="sm" onClick={() => setEditingMeeting(meeting)}>编辑</Button> : null}
+                      {meeting.status !== 'ended' && canManage ? <Button variant="subtle" size="sm" onClick={() => setEditingMeeting(meeting)}>编辑</Button> : null}
                       <CopyButton value={meeting.join_url} label="复制链接" size="sm" />
                     </div>
                   </article>

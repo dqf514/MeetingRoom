@@ -16,6 +16,7 @@ OptionalUtcDatetime = Annotated[datetime | None, PlainSerializer(_iso, return_ty
 
 class MeetingOut(BaseModel):
     id: str
+    owner_id: str | None
     meeting_code: str
     title: str
     description: str

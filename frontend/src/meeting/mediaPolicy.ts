@@ -1,4 +1,6 @@
-import { VideoPreset, type RoomConnectOptions, type RoomOptions } from 'livekit-client';
+import { VideoPreset, type AudioCaptureOptions, type RoomConnectOptions, type RoomOptions } from 'livekit-client';
+
+export const ENHANCED_NOISE_KEY = 'meeting_enhanced_noise';
 
 export function getMediaAccessIssue(): string {
   if (!window.isSecureContext || !navigator.mediaDevices) {
@@ -49,6 +51,14 @@ export const MEETING_CONNECT_OPTIONS: RoomConnectOptions = {
   peerConnectionTimeout: 15000,
   websocketTimeout: 15000,
 };
+
+export function getMeetingAudioCaptureOptions(): AudioCaptureOptions {
+  return {
+    ...MEETING_ROOM_OPTIONS.audioCaptureDefaults,
+    noiseSuppression: { ideal: true },
+    voiceIsolation: { ideal: window.localStorage.getItem(ENHANCED_NOISE_KEY) === 'true' },
+  };
+}
 
 export const SCREEN_SHARE_CAPTURE_OPTIONS = {
   audio: true,

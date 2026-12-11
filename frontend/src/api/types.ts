@@ -14,6 +14,7 @@ export type LoginResponse = { token: string; user: User; expires_at: string };
 
 export type Meeting = {
   id: string;
+  owner_id: string | null;
   meeting_code: string; // 9-digit numeric string
   title: string;
   description: string;

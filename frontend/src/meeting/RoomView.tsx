@@ -11,10 +11,11 @@ import {
   Circle,
   MessageSquare,
   RefreshCw,
+  Settings,
   WifiOff,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   LiveKitRoom,
   ParticipantTile,
@@ -34,7 +35,8 @@ import { useAuth } from '../components/AuthProvider';
 import { describeError } from '../lib/errors';
 import { formatDuration } from '../lib/format';
 import { clearHostToken, getKnownPassword, resolveHostToken } from '../lib/storage';
-import { getMediaAccessIssue, MEETING_CONNECT_OPTIONS, MEETING_ROOM_OPTIONS, SCREEN_SHARE_CAPTURE_OPTIONS, SCREEN_SHARE_PUBLISH_OPTIONS } from './mediaPolicy';
+import { getMediaAccessIssue, getMeetingAudioCaptureOptions, MEETING_CONNECT_OPTIONS, MEETING_ROOM_OPTIONS, SCREEN_SHARE_CAPTURE_OPTIONS, SCREEN_SHARE_PUBLISH_OPTIONS } from './mediaPolicy';
+import { MediaSettingsDialog } from './MediaSettingsDialog';
 import { HostTransferButton, HostTransferListener, MicrophoneInvitationListener, MicrophoneInviteButton, transferHostToParticipant } from './mediaPermissions';
 import { ChatPanel } from './ChatPanel';
 import { CollaborationPanel } from './CollaborationPanel';
@@ -253,6 +255,25 @@ function UnreadBadge({ count }: { count: number }) {
   return <span key={count} aria-hidden="true" className="unread-badge absolute -right-1 -top-1 z-10 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-panel bg-danger px-1 text-[10px] font-bold leading-none text-white shadow-sm">{count > 99 ? '99+' : count}</span>;
 }
 
+function MeetingControlButton({ label, icon, active = false, danger = false, pressed, busy = false, disabled = false, ariaLabel, title, onClick, children }: { label: string; icon: ReactNode; active?: boolean; danger?: boolean; pressed?: boolean; busy?: boolean; disabled?: boolean; ariaLabel?: string; title?: string; onClick: () => void; children?: ReactNode }) {
+  return (
+    <Button
+      variant="ghost"
+      size="md"
+      className={`h-11 shrink-0 gap-2 rounded-lg px-3 text-sm font-medium sm:px-3.5 ${active ? 'bg-panel text-link shadow-sm hover:bg-panel' : danger ? 'text-danger-soft hover:bg-danger/10 hover:text-danger-soft' : 'text-ink-dim hover:bg-panel hover:text-ink'}`}
+      icon={icon}
+      busy={busy}
+      disabled={disabled}
+      aria-label={ariaLabel ?? label}
+      aria-pressed={pressed}
+      title={title}
+      onClick={onClick}
+    >
+      {label}{children}
+    </Button>
+  );
+}
+
 function ControlBar({
   code,
   join,
@@ -279,7 +300,7 @@ function ControlBar({
 }) {
   const room = useRoomContext();
   const mediaAccessIssue = getMediaAccessIssue();
-  const { token: accessCode } = useAuth();
+  const { token: accessCode, user } = useAuth();
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled, isScreenShareEnabled } =
     useLocalParticipant();
   const participants = useParticipants();
@@ -289,11 +310,12 @@ function ControlBar({
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmTransfer, setConfirmTransfer] = useState(false);
   const [confirmStopRecording, setConfirmStopRecording] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [transferIdentity, setTransferIdentity] = useState('');
 
   const currentRole = parseRole(localParticipant?.metadata) || join.participant.role;
   const isHost = currentRole === 'host';
-  const canEndMeeting = isHost || Boolean(accessCode);
+  const canEndMeeting = isHost || user?.role === 'admin' || meeting?.owner_id === user?.id;
   const [hostToken, setHostToken] = useState(() => resolveHostToken(code));
   const recording = useRecording(code, hostToken, isHost && Boolean(hostToken));
   const handleHostToken = useCallback((token: string) => setHostToken(token), []);
@@ -313,7 +335,7 @@ function ControlBar({
 
   const toggleMic = useCallback(async () => {
     try {
-      await localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled);
+      await localParticipant?.setMicrophoneEnabled(!isMicrophoneEnabled, getMeetingAudioCaptureOptions());
     } catch (err) {
       setError(describeError(err));
     }
@@ -412,102 +434,88 @@ function ControlBar({
         </div>
       ) : null}
 
-      <div className="meeting-controls flex flex-nowrap items-center gap-2 overflow-x-auto px-3 py-2 md:flex-wrap md:overflow-visible">
-        <Button
-          variant="ghost"
-          className={`h-12 w-12 px-0 ${isMicrophoneEnabled ? 'text-success' : '!text-danger-soft hover:bg-danger/10 hover:text-danger-soft'}`}
-          icon={isMicrophoneEnabled ? <Mic className="h-8 w-8 shrink-0" /> : <MicOff className="h-8 w-8 shrink-0" />}
-          onClick={toggleMic}
-          disabled={Boolean(mediaAccessIssue)}
-          aria-label={isMicrophoneEnabled ? '静音' : '取消静音'}
-          aria-pressed={isMicrophoneEnabled}
-          title={mediaAccessIssue || (isMicrophoneEnabled ? '点击静音' : '点击开启麦克风')}
-        />
-        <Button
-          variant="ghost"
-          className={`h-12 w-12 px-0 ${isCameraEnabled ? 'text-success' : '!text-danger-soft hover:bg-danger/10 hover:text-danger-soft'}`}
-          icon={isCameraEnabled ? <Video className="h-8 w-8 shrink-0" /> : <VideoOff className="h-8 w-8 shrink-0" />}
-          onClick={toggleCam}
-          disabled={Boolean(mediaAccessIssue)}
-          aria-label={isCameraEnabled ? '关闭摄像头' : '开启摄像头'}
-          aria-pressed={isCameraEnabled}
-          title={mediaAccessIssue || (isCameraEnabled ? '点击关闭摄像头' : '点击开启摄像头')}
-        />
-        <Button
-          variant="ghost"
-          className="h-12 w-12 px-0 text-link"
-          icon={<MonitorUp className="h-8 w-8 shrink-0" />}
-          onClick={toggleScreen}
-          disabled={Boolean(mediaAccessIssue) || !meeting?.screen_share_enabled}
-          aria-label={isScreenShareEnabled ? '停止共享' : '共享屏幕'}
-          title={mediaAccessIssue || (meeting?.screen_share_enabled ? '共享当前屏幕或窗口' : '主持人已关闭屏幕共享')}
-          aria-pressed={isScreenShareEnabled}
-        />
-
-        {isHost ? (
-          <>
-            <span className="mx-1 h-4 w-px bg-line" />
-            {live ? (
-              <Button
-                variant="ghost"
-                className="h-12 w-12 px-0 !text-danger-soft hover:bg-danger/10 hover:text-danger-soft"
-                busy={recording.busy}
-                disabled={!hostToken}
-                aria-label={`停止录制，已录制 ${formatDuration(recording.elapsed)}`}
-                title={hostToken ? `停止并保存录制 · ${formatDuration(recording.elapsed)}` : '正在同步主持人凭据'}
-                icon={<span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-danger shadow-sm"><span className="h-3 w-3 rounded-[2px] bg-white" /></span>}
-                onClick={() => setConfirmStopRecording(true)}
-              />
-            ) : (
-              <>
-                <Button
-                  variant="ghost"
-                  className="h-12 w-12 px-0 !text-danger-soft hover:bg-danger/10 hover:text-danger-soft"
-                  busy={recording.busy}
-                  disabled={!hostToken}
-                  aria-label="开始录制"
-                  title={hostToken ? '开始会议录制' : '正在同步主持人凭据'}
-                  icon={<span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line/80 bg-white shadow-sm"><span className="h-3 w-3 rounded-full bg-danger" /></span>}
-                  onClick={() => void recording.start()}
-                />
-              </>
-            )}
-          </>
-        ) : null}
-        {canEndMeeting ? <Button variant="ghost" className="h-12 w-12 px-0 !text-danger-soft hover:bg-danger/10 hover:text-danger-soft" busy={busy} disabled={!hostToken && !accessCode} aria-label="结束会议" title={hostToken || accessCode ? '结束本次会议' : '正在同步主持人凭据'} icon={<PhoneOff className="h-8 w-8 shrink-0" />} onClick={() => setConfirmEnd(true)} /> : null}
-
-        <div className="ml-0 flex items-center gap-2 md:ml-auto">
-          {live ? <Badge tone="danger">录制中 {formatDuration(recording.elapsed)}</Badge> : null}
-          <Button
-            variant={showCollaboration ? 'confirm' : 'subtle'}
-            icon={<Vote className="h-3 w-3" />}
+      <div className="meeting-controls flex flex-wrap items-center justify-center gap-1 px-2 py-2 sm:px-3">
+        <div className="flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-xl border border-line/80 bg-panel-2/50 p-1 shadow-sm">
+          <MeetingControlButton
+            label="麦克风"
+            icon={isMicrophoneEnabled ? <Mic aria-hidden="true" className="h-4.5 w-4.5" /> : <MicOff aria-hidden="true" className="h-4.5 w-4.5" />}
+            danger={!isMicrophoneEnabled}
+            pressed={isMicrophoneEnabled}
+            onClick={() => void toggleMic()}
+            disabled={Boolean(mediaAccessIssue)}
+            ariaLabel={isMicrophoneEnabled ? '静音' : '取消静音'}
+            title={mediaAccessIssue || (isMicrophoneEnabled ? '点击静音' : '点击开启麦克风')}
+          />
+          <MeetingControlButton
+            label="摄像头"
+            icon={isCameraEnabled ? <Video aria-hidden="true" className="h-4.5 w-4.5" /> : <VideoOff aria-hidden="true" className="h-4.5 w-4.5" />}
+            danger={!isCameraEnabled}
+            pressed={isCameraEnabled}
+            onClick={() => void toggleCam()}
+            disabled={Boolean(mediaAccessIssue)}
+            ariaLabel={isCameraEnabled ? '关闭摄像头' : '开启摄像头'}
+            title={mediaAccessIssue || (isCameraEnabled ? '点击关闭摄像头' : '点击开启摄像头')}
+          />
+          <MeetingControlButton
+            label={isScreenShareEnabled ? '停止共享' : '共享屏幕'}
+            icon={<MonitorUp aria-hidden="true" className="h-4.5 w-4.5" />}
+            active={isScreenShareEnabled}
+            pressed={isScreenShareEnabled}
+            onClick={() => void toggleScreen()}
+            disabled={Boolean(mediaAccessIssue) || !meeting?.screen_share_enabled}
+            title={mediaAccessIssue || (meeting?.screen_share_enabled ? '共享当前屏幕或窗口' : '主持人已关闭屏幕共享')}
+          />
+          {isHost ? <MeetingControlButton
+            label={live ? '停止录制' : '录制'}
+            icon={<Circle aria-hidden="true" className={`h-4 w-4 ${live ? 'fill-current' : ''}`} />}
+            danger
+            busy={recording.busy}
+            disabled={!hostToken}
+            onClick={live ? () => setConfirmStopRecording(true) : () => void recording.start()}
+            ariaLabel={live ? `停止录制，已录制 ${formatDuration(recording.elapsed)}` : '开始录制'}
+            title={hostToken ? live ? `停止并保存录制 · ${formatDuration(recording.elapsed)}` : '开始会议录制' : '正在同步主持人凭据'}
+          /> : null}
+          <MeetingControlButton
+            label="协作"
+            icon={<Vote aria-hidden="true" className="h-4.5 w-4.5" />}
+            active={showCollaboration}
+            pressed={showCollaboration}
             onClick={onToggleCollaboration}
-            aria-pressed={showCollaboration}
-            aria-label={`${showCollaboration ? '关闭' : '打开'}投票与签到${collaborationUnread ? `，${collaborationUnread} 项未读活动` : ''}`}
+            ariaLabel={`${showCollaboration ? '关闭' : '打开'}投票与签到${collaborationUnread ? `，${collaborationUnread} 项未读活动` : ''}`}
             title={collaborationUnread ? `${collaborationUnread} 项未读投票或签到` : '投票与签到'}
-            className="relative"
-          >协作<UnreadBadge count={collaborationUnread} /></Button>
-          <Button
-            variant={showChat ? 'confirm' : 'subtle'}
-            icon={<MessageSquare className="h-3 w-3" />}
+          ><UnreadBadge count={collaborationUnread} /></MeetingControlButton>
+          <MeetingControlButton
+            label="聊天"
+            icon={<MessageSquare aria-hidden="true" className="h-4.5 w-4.5" />}
+            active={showChat}
+            pressed={showChat}
             onClick={onToggleChat}
-            aria-pressed={showChat}
-            aria-label={`${showChat ? '关闭' : '打开'}会议聊天${chatUnread ? `，${chatUnread} 条未读消息` : ''}`}
+            ariaLabel={`${showChat ? '关闭' : '打开'}会议聊天${chatUnread ? `，${chatUnread} 条未读消息` : ''}`}
             title={chatUnread ? `${chatUnread} 条未读消息` : '会议聊天'}
-            className="relative"
-          >聊天<UnreadBadge count={chatUnread} /></Button>
-          <Button
-            variant={showPanel ? 'confirm' : 'subtle'}
-            icon={<Users className="h-3 w-3" />}
+          ><UnreadBadge count={chatUnread} /></MeetingControlButton>
+          <MeetingControlButton
+            label={`参会者 ${participants.length}`}
+            icon={<Users aria-hidden="true" className="h-4.5 w-4.5" />}
+            active={showPanel}
+            pressed={showPanel}
             onClick={onTogglePanel}
-            aria-pressed={showPanel}
-            aria-label={`${showPanel ? '关闭' : '打开'}参会者列表，当前 ${participants.length} 人`}
-          >
-            参会者 {participants.length}
-          </Button>
-          <Button variant="danger" onClick={requestLeave}>离开</Button>
+            ariaLabel={`${showPanel ? '关闭' : '打开'}参会者列表，当前 ${participants.length} 人`}
+          />
+          <MeetingControlButton label="设置" icon={<Settings aria-hidden="true" className="h-4.5 w-4.5" />} onClick={() => setSettingsOpen(true)} title="摄像头、麦克风与输出设备" />
+          {canEndMeeting ? <MeetingControlButton
+            label="结束"
+            icon={<PhoneOff aria-hidden="true" className="h-4.5 w-4.5" />}
+            danger
+            busy={busy}
+            disabled={!hostToken && !accessCode}
+            onClick={() => setConfirmEnd(true)}
+            ariaLabel="结束会议"
+            title={hostToken || accessCode ? '结束本次会议' : '正在同步主持人凭据'}
+          /> : null}
+          <Button variant="danger" size="md" className="h-11 rounded-lg px-4 text-sm" busy={busy} onClick={requestLeave}>离开</Button>
         </div>
       </div>
+      <MediaSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       <Modal
         open={confirmTransfer}

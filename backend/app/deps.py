@@ -187,11 +187,20 @@ def _host_token_matches(meeting: Meeting, request: Request) -> bool:
     return bool(token) and verify_secret(token, meeting.host_token_hash)
 
 
+async def meeting_read(code: str, request: Request, db: Session = Depends(get_db)) -> Meeting:
+    meeting = load_meeting(db, code)
+    if not _host_token_matches(meeting, request):
+        await _require_staff(request, db)
+    return meeting
+
+
 async def meeting_admin(code: str, request: Request, db: Session = Depends(get_db)) -> Meeting:
     meeting = load_meeting(db, code)
     if _host_token_matches(meeting, request):
         return meeting
-    await _require_staff(request, db)
+    auth = await _require_staff(request, db)
+    if auth.role not in {"admin", "integration"} and (not auth.user_id or meeting.owner_id != auth.user_id):
+        raise AppError("meeting_manage_forbidden", "无权管理他人创建的会议", 403)
     return meeting
 
 

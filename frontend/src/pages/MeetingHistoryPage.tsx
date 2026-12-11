@@ -29,7 +29,7 @@ function activityText(activity: MeetingActivity): string {
 
 export default function MeetingHistoryPage() {
   usePageTitle('会议历史');
-  const { token: accessCode } = useAuth();
+  const { token: accessCode, user } = useAuth();
   const navigate = useNavigate();
   const [items, setItems] = useState<Meeting[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -111,13 +111,14 @@ export default function MeetingHistoryPage() {
 
       {loading && items.length === 0 ? <Loading label="正在加载会议历史…" /> : filtered.length === 0 ? <Panel><EmptyHint><div className="flex flex-col items-center gap-2"><CalendarClock aria-hidden="true" className="h-8 w-8 text-ink-faint" /><span>没有找到匹配的会议</span></div></EmptyHint></Panel> : <div className="flex flex-col gap-4">{filtered.map((meeting) => {
         const meta = meetingStatusMeta(meeting.status);
+        const canManage = user?.role === 'admin' || meeting.owner_id === user?.id;
         const isExpanded = expanded === meeting.id;
         return <Panel key={meeting.id} bodyClassName="p-0" className="overflow-hidden transition-shadow hover:shadow-panel">
           <div className="flex flex-col gap-4 p-4 sm:p-5 lg:flex-row lg:items-center">
             <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-base font-bold tracking-[-0.01em] text-ink">{meeting.title}</h2><Badge tone={meta.tone}>{meta.label}</Badge>{meeting.password_required ? null : <Badge tone="muted">免密码</Badge>}</div><p className="mt-1 text-xs text-ink-dim"><span className="font-mono tracking-wider">{meeting.meeting_code}</span> · 主持人 {meeting.host_name} · {formatDateTime(meeting.created_at)}</p></div>
             <div className="flex flex-wrap gap-2">
               <Button size="xs" variant="subtle" icon={isExpanded ? <ChevronUp aria-hidden="true" className="h-4 w-4" /> : <ChevronDown aria-hidden="true" className="h-4 w-4" />} onClick={() => void toggleDetails(meeting)}>{isExpanded ? '收起' : '录制与记录'}</Button>
-              {meeting.status !== 'ended' ? <Button size="xs" variant="subtle" onClick={() => setEditingMeeting(meeting)}>编辑</Button> : null}
+              {meeting.status !== 'ended' && canManage ? <Button size="xs" variant="subtle" onClick={() => setEditingMeeting(meeting)}>编辑</Button> : null}
               <CopyButton value={meeting.join_url} label="复制链接" size="xs" />
             </div>
           </div>

@@ -956,6 +956,56 @@ def test_operator_can_manage_meetings_but_not_advanced_settings(client, staff_he
         assert response.json()["error"]["code"] == "admin_required"
 
 
+def test_logged_in_member_joins_without_password_and_uses_account_name(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers)
+    created = client.post(
+        "/api/v1/users",
+        headers=staff_headers,
+        json={"username": "join_member", "display_name": "登录参会者", "password": "member-password", "role": "operator"},
+    )
+    assert created.status_code == 201
+    member_headers = login_headers(client, "join_member", "member-password")
+
+    rejected = client.post(f"/api/v1/meetings/{meeting['meeting_code']}/join", json={"password": "", "display_name": "访客"})
+    assert rejected.status_code == 403
+    joined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        headers=member_headers,
+        json={"password": "", "display_name": "登录参会者"},
+    )
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["participant"]["display_name"] == "登录参会者"
+    assert joined.json()["participant"]["role"] == "participant"
+    assert joined.json()["host_token"] is None
+
+
+def test_operator_cannot_manage_another_users_meeting(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers)
+    created = client.post(
+        "/api/v1/users",
+        headers=staff_headers,
+        json={"username": "other_operator", "display_name": "其他管理员", "password": "operator-password", "role": "operator"},
+    )
+    assert created.status_code == 201
+    operator_headers = login_headers(client, "other_operator", "operator-password")
+    code = meeting["meeting_code"]
+
+    for method, path in (
+        ("patch", f"/api/v1/meetings/{code}"),
+        ("post", f"/api/v1/meetings/{code}/password/reset"),
+        ("post", f"/api/v1/meetings/{code}/end"),
+    ):
+        response = getattr(client, method)(path, headers=operator_headers, json={"title": "越权修改"} if method == "patch" else None)
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "meeting_manage_forbidden"
+
+    assert client.get(f"/api/v1/meetings/{code}/recordings", headers=operator_headers).status_code == 200
+    assert client.get(f"/api/v1/meetings/{code}/activities", headers=operator_headers).status_code == 200
+    updated = client.patch(f"/api/v1/meetings/{code}", headers=staff_headers, json={"title": "高级管理员修改"})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["title"] == "高级管理员修改"
+
+
 def test_admin_user_management_and_last_admin_protection(client, staff_headers):
     users = client.get("/api/v1/users", headers=staff_headers)
     assert users.status_code == 200

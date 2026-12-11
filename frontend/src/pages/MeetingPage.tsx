@@ -27,7 +27,7 @@ type Phase = 'loading' | 'form' | 'room' | 'ended';
 
 export default function MeetingPage() {
   const { code = '' } = useParams();
-  const { token: accessCode } = useAuth();
+  const { token: accessCode, user } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const state = (location.state ?? {}) as RouteState;
@@ -37,13 +37,17 @@ export default function MeetingPage() {
   const [error, setError] = useState('');
   const [endReason, setEndReason] = useState('');
   const [password, setPassword] = useState(state.password ?? getKnownPassword(code));
-  const [displayName, setDisplayName] = useState(state.displayName ?? getLastDisplayName());
+  const [displayName, setDisplayName] = useState(state.displayName || user?.display_name.trim() || user?.username || getLastDisplayName());
   const [joining, setJoining] = useState(false);
   const [initialAudio, setInitialAudio] = useState(false);
   const [initialVideo, setInitialVideo] = useState(false);
   const autoJoinTried = useRef(false);
 
   usePageTitle(meeting?.title ? meeting.title : `会议 ${code}`);
+
+  useEffect(() => {
+    if (user) setDisplayName(user.display_name.trim() || user.username);
+  }, [user]);
 
   const doJoin = useCallback(async (pwd: string, name: string) => {
     setJoining(true);
@@ -112,11 +116,12 @@ export default function MeetingPage() {
   }, [code]);
 
   useEffect(() => {
-    const canAutoJoin = Boolean(state.password) || meeting?.password_required === false;
-    if (phase !== 'form' || autoJoinTried.current || !canAutoJoin || !state.displayName) return;
+    const canAutoJoin = Boolean(accessCode && user) || Boolean(state.password) || meeting?.password_required === false;
+    const autoJoinName = user?.display_name.trim() || user?.username || state.displayName || getLastDisplayName();
+    if (phase !== 'form' || autoJoinTried.current || !canAutoJoin || !autoJoinName) return;
     autoJoinTried.current = true;
-    void doJoin(state.password ?? '', state.displayName);
-  }, [phase, state.password, state.displayName, meeting?.password_required, doJoin]);
+    void doJoin(state.password ?? '', autoJoinName);
+  }, [phase, state.password, state.displayName, meeting?.password_required, doJoin, accessCode, user]);
 
   const handleLeave = useCallback(() => {
     clearJoinSession(code);

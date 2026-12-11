@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from .. import lk, storage
 from ..config import get_settings
 from ..db import get_db
-from ..deps import meeting_admin, meeting_public, participant_claims
+from ..deps import meeting_admin, meeting_public, meeting_read, participant_claims
 from ..errors import AppError
 from ..models import ChatMessage, Meeting, MeetingActivity, ParticipantSession, new_id, utcnow
 from ..schemas import (
@@ -424,7 +424,7 @@ async def respond_checkin(checkin_id: str, meeting: Meeting = Depends(meeting_pu
 
 
 @router.get("/activities", response_model=ActivityListOut)
-async def meeting_activities(meeting: Meeting = Depends(meeting_admin), db: Session = Depends(get_db)):
+async def meeting_activities(meeting: Meeting = Depends(meeting_read), db: Session = Depends(get_db)):
     activities = []
     for item in db.query(MeetingActivity).filter(MeetingActivity.meeting_id == meeting.id).all():
         output = activity_out(item)

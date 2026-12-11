@@ -63,6 +63,7 @@ def meeting_out(meeting: Meeting, db: Session | None = None) -> MeetingOut:
         )
     return MeetingOut(
         id=meeting.id,
+        owner_id=meeting.owner_id,
         meeting_code=meeting.meeting_code,
         title=meeting.title,
         description=meeting.description,
@@ -227,9 +228,10 @@ async def join_meeting(
 
     has_host_token = bool(payload.host_token) and verify_secret(payload.host_token, meeting.host_token_hash)
     is_creator = bool(auth and auth.user_id and auth.user_id == meeting.owner_id)
+    is_authenticated_member = bool(auth and auth.user_id and auth.tenant_id == meeting.tenant_id)
     if meeting.locked and not (has_host_token or is_creator):
         raise AppError("meeting_locked", "会议已锁定，无法加入", 423)
-    if not (has_host_token or is_creator) and meeting.password_hash and not verify_secret(payload.password, meeting.password_hash):
+    if not (has_host_token or is_creator or is_authenticated_member) and meeting.password_hash and not verify_secret(payload.password, meeting.password_hash):
         raise AppError("invalid_password", "会议密码错误", 403)
 
     tenant = db.get(Tenant, meeting.tenant_id) or default_tenant(db)

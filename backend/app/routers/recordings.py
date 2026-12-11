@@ -10,6 +10,7 @@ from ..deps import (
     idempotency_lookup,
     idempotency_store,
     meeting_admin,
+    meeting_read,
     recording_admin,
     staff_auth,
 )
@@ -109,7 +110,7 @@ async def start_recording(
 
 
 @router.get("/meetings/{code}/recordings", response_model=RecordingListOut)
-async def list_meeting_recordings(meeting: Meeting = Depends(meeting_admin), db: Session = Depends(get_db)):
+async def list_meeting_recordings(meeting: Meeting = Depends(meeting_read), db: Session = Depends(get_db)):
     items = (
         db.query(Recording)
         .filter(Recording.meeting_id == meeting.id, Recording.status != "deleted")
