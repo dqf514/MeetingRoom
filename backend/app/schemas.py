@@ -344,6 +344,8 @@ class UserOut(BaseModel):
     id: str
     username: str
     display_name: str
+    email: str
+    phone: str
     role: UserRole
     active: bool
     must_change_password: bool
@@ -378,12 +380,16 @@ class PasswordChange(BaseModel):
 class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
     display_name: str = Field(min_length=1, max_length=100)
+    email: str = Field(default="", max_length=320)
+    phone: str = Field(default="", max_length=32)
     password: str = Field(min_length=8, max_length=128)
     role: UserRole = "operator"
 
 
 class UserPatch(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    email: str | None = Field(default=None, max_length=320)
+    phone: str | None = Field(default=None, max_length=32)
     password: str | None = Field(default=None, min_length=8, max_length=128)
     role: UserRole | None = None
     active: bool | None = None

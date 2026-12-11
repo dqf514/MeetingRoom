@@ -3,6 +3,8 @@ export type User = {
   id: string;
   username: string;
   display_name: string;
+  email: string;
+  phone: string;
   role: UserRole;
   active: boolean;
   must_change_password: boolean;

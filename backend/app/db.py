@@ -34,6 +34,10 @@ def apply_schema_updates() -> None:
     if not get_settings().database_url.startswith("sqlite"):
         return
     additions = {
+        "users": {
+            "email": "VARCHAR(320) DEFAULT ''",
+            "phone": "VARCHAR(32) DEFAULT ''",
+        },
         "meetings": {
             "description": "TEXT DEFAULT ''",
             "owner_id": "VARCHAR(32)",

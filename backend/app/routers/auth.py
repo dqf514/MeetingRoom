@@ -21,6 +21,8 @@ def user_out(user: User) -> UserOut:
         id=user.id,
         username=user.username,
         display_name=user.display_name,
+        email=user.email,
+        phone=user.phone,
         role=user.role,
         active=user.active,
         must_change_password=user.must_change_password,

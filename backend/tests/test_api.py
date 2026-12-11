@@ -1144,3 +1144,40 @@ def login_headers(client, username, password):
     response = client.post("/api/v1/auth/login", json={"username": username, "password": password, **captcha_fields(client)})
     assert response.status_code == 200, response.text
     return {"Authorization": f"Bearer {response.json()['token']}"}
+
+
+def test_user_email_and_phone(client, staff_headers):
+    created = client.post(
+        "/api/v1/users",
+        headers=staff_headers,
+        json={
+            "username": "contact_user",
+            "display_name": "联系方式用户",
+            "email": "Person@Example.com",
+            "phone": "+86 138-0013-8000",
+            "password": "contact-password",
+            "role": "operator",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["email"] == "person@example.com"
+    assert created.json()["phone"] == "+8613800138000"
+    user_id = created.json()["id"]
+
+    updated = client.patch(
+        f"/api/v1/users/{user_id}",
+        headers=staff_headers,
+        json={"email": "new@example.com", "phone": "139 0013 9000"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["email"] == "new@example.com"
+    assert updated.json()["phone"] == "13900139000"
+    users = client.get("/api/v1/users", headers=staff_headers).json()["items"]
+    assert users[-1]["email"] == "new@example.com"
+
+    assert client.patch(f"/api/v1/users/{user_id}", headers=staff_headers, json={"email": "not-an-email"}).status_code == 422
+    assert client.patch(f"/api/v1/users/{user_id}", headers=staff_headers, json={"phone": "abc123"}).status_code == 422
+    cleared = client.patch(f"/api/v1/users/{user_id}", headers=staff_headers, json={"email": "", "phone": ""})
+    assert cleared.status_code == 200
+    assert cleared.json()["email"] == ""
+    assert cleared.json()["phone"] == ""

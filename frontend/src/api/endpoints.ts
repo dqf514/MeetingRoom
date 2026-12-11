@@ -60,11 +60,11 @@ export function listUserOptions(token: string): Promise<{ items: User[] }> {
   return apiRequest<{ items: User[] }>('/users/options', { accessCode: token });
 }
 
-export function createUser(token: string, payload: { username: string; display_name: string; password: string; role: UserRole }): Promise<User> {
+export function createUser(token: string, payload: { username: string; display_name: string; email?: string; phone?: string; password: string; role: UserRole }): Promise<User> {
   return apiRequest<User>('/users', { method: 'POST', accessCode: token, body: payload });
 }
 
-export function updateUser(token: string, id: string, payload: { display_name?: string; password?: string; role?: UserRole; active?: boolean }): Promise<User> {
+export function updateUser(token: string, id: string, payload: { display_name?: string; email?: string; phone?: string; password?: string; role?: UserRole; active?: boolean }): Promise<User> {
   return apiRequest<User>(`/users/${encodeURIComponent(id)}`, { method: 'PATCH', accessCode: token, body: payload });
 }
 
