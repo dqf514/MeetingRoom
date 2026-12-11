@@ -40,6 +40,7 @@ class MeetingOut(BaseModel):
 class MeetingCreatedOut(MeetingOut):
     password: str
     host_token: str
+    invited_count: int = 0
 
 
 class MeetingCreate(BaseModel):
@@ -51,6 +52,8 @@ class MeetingCreate(BaseModel):
     recording_enabled: bool = True
     password_required: bool = True
     screen_share_enabled: bool = True
+    participant_user_ids: list[str] = Field(default_factory=list, max_length=500)
+    external_emails: list[str] = Field(default_factory=list, max_length=100)
 
 
 class MeetingPatch(BaseModel):
@@ -242,6 +245,7 @@ class MediaPolicyOut(BaseModel):
 class SystemSettingOut(MediaPolicyOut):
     allowed_file_extensions: list[str]
     max_file_size_bytes: int
+    allowed_email_domains: list[str]
     ai_provider: str
     ai_base_url: str
     api_key_configured: bool
@@ -261,6 +265,7 @@ class SystemSettingOut(MediaPolicyOut):
 class SystemSettingUpdate(MediaPolicyOut):
     allowed_file_extensions: list[str] = Field(min_length=1, max_length=30)
     max_file_size_bytes: int = Field(ge=1024, le=200 * 1024 * 1024)
+    allowed_email_domains: list[str] = Field(default_factory=lambda: ["hmvic.cn"], max_length=20)
     ai_provider: str = Field(default="openai", max_length=32)
     ai_base_url: str = Field(min_length=8, max_length=512)
     api_key: str | None = Field(default=None, max_length=512)
@@ -370,6 +375,20 @@ class LoginResponse(BaseModel):
     token: str
     user: UserOut
     expires_at: UtcDatetime
+
+
+class EmailCodeRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
+class EmailLoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
+
+
+class EmailCodeOut(BaseModel):
+    ok: bool
+    detail: str
 
 
 class PasswordChange(BaseModel):

@@ -79,6 +79,31 @@ class ApiKey(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class EmailLoginCode(Base):
+    __tablename__ = "email_login_codes"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    code_hash: Mapped[str] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class MeetingInvitation(Base):
+    __tablename__ = "meeting_invitations"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    meeting_id: Mapped[str] = mapped_column(ForeignKey("meetings.id"), index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    email: Mapped[str] = mapped_column(String(320), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+
+
 class Meeting(Base):
     __tablename__ = "meetings"
 
@@ -180,6 +205,7 @@ class SystemSetting(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
     allowed_file_extensions: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "png", "jpg", "jpeg", "gif", "webp", "zip"])
     max_file_size_bytes: Mapped[int] = mapped_column(BigInteger, default=10 * 1024 * 1024)
+    allowed_email_domains: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["hmvic.cn"])
     camera_width: Mapped[int] = mapped_column(Integer, default=1280)
     camera_height: Mapped[int] = mapped_column(Integer, default=720)
     camera_framerate: Mapped[int] = mapped_column(Integer, default=24)

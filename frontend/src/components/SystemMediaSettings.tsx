@@ -18,6 +18,7 @@ export function SystemMediaSettings() {
   const { token, user } = useAuth();
   const [settings, setSettings] = useState<SystemSettings | null>(null);
   const [extensions, setExtensions] = useState('');
+  const [emailDomains, setEmailDomains] = useState('');
   const [maxMB, setMaxMB] = useState(10);
   const [apiKey, setApiKey] = useState('');
   const [smtpPassword, setSmtpPassword] = useState('');
@@ -33,6 +34,7 @@ export function SystemMediaSettings() {
     void getSystemSettings(token).then((value) => {
       setSettings(value);
       setExtensions(value.allowed_file_extensions.join(', '));
+      setEmailDomains(value.allowed_email_domains.join(', '));
       setMaxMB(Math.round(value.max_file_size_bytes / 1024 / 1024));
     }).catch((requestError) => setError(describeError(requestError)));
   }, [token, user]);
@@ -58,6 +60,7 @@ export function SystemMediaSettings() {
       const payload = {
         allowed_file_extensions: extensions.split(/[,，\s]+/).filter(Boolean),
         max_file_size_bytes: Math.max(1, maxMB) * 1024 * 1024,
+        allowed_email_domains: emailDomains.split(/[,，\s]+/).filter(Boolean),
         camera_width: settings.camera_width,
         camera_height: settings.camera_height,
         camera_framerate: settings.camera_framerate,
@@ -148,6 +151,7 @@ export function SystemMediaSettings() {
       </Panel>
       <Panel title="邮件（SMTP）" description="用于登录验证、MFA、会议通知和邀请分享；授权码加密保存在服务端">
         <div className="flex flex-col gap-4">
+          <Field label="允许登录的邮箱后缀" hint="逗号分隔；留空则禁止邮箱验证码登录"><input className={inputClass} value={emailDomains} placeholder="hmvic.cn, example.com" onChange={(event) => setEmailDomains(event.target.value)} /></Field>
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_160px_280px]">
             <Field label="SMTP 主机"><input className={inputClass} value={settings.smtp_host} onChange={(event) => setSettings((current) => current ? { ...current, smtp_host: event.target.value } : current)} /></Field>
             <Field label="端口"><input className={inputClass} type="number" min={1} max={65535} value={settings.smtp_port} onChange={(event) => setSettings((current) => current ? { ...current, smtp_port: Number(event.target.value) } : current)} /></Field>

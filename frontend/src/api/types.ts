@@ -37,7 +37,7 @@ export type Meeting = {
   join_url: string; // absolute URL of the web meeting page
 };
 
-export type MeetingCreated = Meeting & { password: string; host_token: string };
+export type MeetingCreated = Meeting & { password: string; host_token: string; invited_count: number };
 
 export type JoinResponse = {
   token: string;
@@ -198,6 +198,7 @@ export type MediaPolicy = {
 export type SystemSettings = MediaPolicy & {
   allowed_file_extensions: string[];
   max_file_size_bytes: number;
+  allowed_email_domains: string[];
   ai_provider: string;
   ai_base_url: string;
   api_key_configured: boolean;

@@ -20,6 +20,7 @@ def settings_out(settings: SystemSetting) -> SystemSettingOut:
     return SystemSettingOut(
         allowed_file_extensions=settings.allowed_file_extensions,
         max_file_size_bytes=settings.max_file_size_bytes,
+        allowed_email_domains=settings.allowed_email_domains,
         camera_width=settings.camera_width,
         camera_height=settings.camera_height,
         camera_framerate=settings.camera_framerate,
@@ -61,6 +62,9 @@ async def update_settings(payload: SystemSettingUpdate, auth: Auth = Depends(adm
     extensions = sorted({extension.strip().lower().lstrip(".") for extension in payload.allowed_file_extensions if extension.strip().lstrip(".")})
     if not extensions or any(not extension.isalnum() or len(extension) > 10 for extension in extensions):
         raise AppError("invalid_file_extensions", "文件扩展名只能包含字母和数字，每个不超过 10 位", 422)
+    domains = sorted({domain.strip().lower().lstrip("@").rstrip(".") for domain in payload.allowed_email_domains if domain.strip().lstrip("@").rstrip(".")})
+    if any(len(domain) > 253 or "." not in domain or any(not (char.isalnum() or char in ".-") for char in domain) for domain in domains):
+        raise AppError("invalid_email_domains", "邮箱后缀格式不正确，例如 hmvic.cn", 422)
     if not payload.ai_base_url.strip().startswith(("http://", "https://")):
         raise AppError("invalid_ai_url", "AI 接口地址必须以 http:// 或 https:// 开头", 422)
     allowed_resolutions = {(1280, 720), (1920, 1080)}
@@ -71,6 +75,7 @@ async def update_settings(payload: SystemSettingUpdate, auth: Auth = Depends(adm
 
     settings.allowed_file_extensions = extensions
     settings.max_file_size_bytes = payload.max_file_size_bytes
+    settings.allowed_email_domains = domains
     settings.camera_width = payload.camera_width
     settings.camera_height = payload.camera_height
     settings.camera_framerate = payload.camera_framerate

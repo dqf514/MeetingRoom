@@ -97,7 +97,7 @@ async def _user_auth(request: Request, db: Session) -> Auth | None:
         raise AppError("session_expired", "登录已失效，请重新登录", 401)
     user = db.get(User, session.user_id)
     if user is None or not user.active:
-        raise AppError("account_disabled", "账号已停用，请联系高级管理员", 403)
+        raise AppError("account_disabled", "账号已停用，请联系管理员", 403)
     now = utcnow()
     if (now - session.last_used_at).total_seconds() >= 60:
         session.last_used_at = now
@@ -119,7 +119,7 @@ async def user_auth(request: Request, db: Session = Depends(get_db)) -> Auth:
 async def admin_auth(request: Request, db: Session = Depends(get_db)) -> Auth:
     auth = await user_auth(request, db)
     if auth.role != "admin":
-        raise AppError("admin_required", "该操作仅高级管理员可执行", 403)
+        raise AppError("admin_required", "该操作仅管理员可执行", 403)
     return auth
 
 

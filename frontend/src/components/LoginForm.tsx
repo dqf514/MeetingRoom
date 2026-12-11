@@ -3,11 +3,13 @@ import { getCaptcha } from '../api/endpoints';
 import type { Captcha } from '../api/types';
 import { describeError } from '../lib/errors';
 import { useAuth } from './AuthProvider';
+import { EmailLoginForm } from './EmailLoginForm';
 import { Button, ErrorText, Field, PasswordInput, inputClass } from './ui';
 
 export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => void; heading?: 'h1' | 'h2' }) {
   const { login } = useAuth();
   const Heading = heading;
+  const [method, setMethod] = useState<'account' | 'email'>('account');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [captcha, setCaptcha] = useState<Captcha | null>(null);
@@ -32,8 +34,8 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
   }, []);
 
   useEffect(() => {
-    void refreshCaptcha();
-  }, [refreshCaptcha]);
+    if (method === 'account') void refreshCaptcha();
+  }, [refreshCaptcha, method]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -58,7 +60,11 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
     }
   }
 
+  const methodTabs = <div className="grid grid-cols-2 rounded-xl bg-panel-2 p-1" role="tablist" aria-label="登录方式">{(['account', 'email'] as const).map((item) => <button key={item} type="button" role="tab" aria-selected={method === item} className={`min-h-10 cursor-pointer rounded-lg text-sm font-medium ${method === item ? 'bg-panel text-link shadow-sm' : 'text-ink-dim hover:text-ink'}`} onClick={() => setMethod(item)}>{item === 'account' ? '账号登录' : '邮箱登录'}</button>)}</div>;
+  if (method === 'email') return <>{methodTabs}<EmailLoginForm onSuccess={onSuccess} /></>;
+
   return (
+    <>{methodTabs}
     <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
       <Heading className="sr-only">登录</Heading>
       <Field label="用户名">
@@ -132,5 +138,6 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
         {busy ? '登录中…' : '登录'}
       </Button>
     </form>
+    </>
   );
 }

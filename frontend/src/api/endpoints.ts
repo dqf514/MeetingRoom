@@ -36,6 +36,14 @@ export function login(username: string, password: string, captchaId: string, cap
   });
 }
 
+export function requestEmailCode(email: string): Promise<{ ok: boolean; detail: string }> {
+  return apiRequest<{ ok: boolean; detail: string }>('/auth/email/code', { method: 'POST', body: { email } });
+}
+
+export function loginWithEmail(email: string, code: string): Promise<LoginResponse> {
+  return apiRequest<LoginResponse>('/auth/email/login', { method: 'POST', body: { email, code } });
+}
+
 export function getCurrentUser(token: string): Promise<User> {
   return apiRequest<User>('/auth/me', { accessCode: token });
 }
@@ -86,7 +94,7 @@ export async function getHealth(): Promise<Health> {
 
 export function createMeeting(
   accessCode: string,
-  payload: { title: string; description?: string; host_name?: string; host_user_id?: string; max_participants?: number; recording_enabled?: boolean; password_required?: boolean; screen_share_enabled?: boolean },
+  payload: { title: string; description?: string; host_name?: string; host_user_id?: string; max_participants?: number; recording_enabled?: boolean; password_required?: boolean; screen_share_enabled?: boolean; participant_user_ids?: string[]; external_emails?: string[] },
   idempotencyKey?: string,
 ): Promise<MeetingCreated> {
   return apiRequest<MeetingCreated>('/meetings', { method: 'POST', body: payload, accessCode, idempotencyKey });

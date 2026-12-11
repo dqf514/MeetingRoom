@@ -385,7 +385,7 @@ export default function GuidePage() {
             }
           >
             {!accessCode ? (
-              <EmptyHint>登录后可查看租户与用量；Webhook、API 密钥和用户管理仅高级管理员可用。</EmptyHint>
+              <EmptyHint>登录后可查看租户与用量；Webhook、API 密钥和用户管理仅管理员可用。</EmptyHint>
             ) : !tenant ? (
               <Loading />
             ) : (
@@ -605,14 +605,14 @@ export default function GuidePage() {
                   </table>
                 )}
               </>
-            ) : <EmptyHint>Webhook 管理仅高级管理员可用</EmptyHint>}
+            ) : <EmptyHint>Webhook 管理仅管理员可用</EmptyHint>}
           </div>
         </Panel>
 
         {/* -------------------------------------------------------- api keys */}
         <Panel title="API 密钥" bodyClassName="overflow-x-auto">
           {!accessCode || user?.role !== 'admin' ? (
-            <EmptyHint>API 密钥管理仅高级管理员可用</EmptyHint>
+            <EmptyHint>API 密钥管理仅管理员可用</EmptyHint>
           ) : (
             <div className="flex flex-col gap-2">
               <form className="flex items-end gap-2" onSubmit={submitApiKey}>

@@ -102,7 +102,7 @@ export function HostAccountInput({ users, value, onChange, placeholder = '搜索
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => selectUser(user)}
             >
-              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink">{user.display_name}</span><span className="block truncate text-xs text-ink-dim">{user.username} · {user.role === 'admin' ? '高级管理员' : '会议管理员'}</span></span>
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-ink">{user.display_name}</span><span className="block truncate text-xs text-ink-dim">{user.username} · {user.role === 'admin' ? '管理员' : '用户'}</span></span>
               {user.id === value ? <Check aria-hidden="true" className="h-4 w-4 shrink-0 text-link" /> : null}
             </button>
           )) : <p className="px-3 py-4 text-center text-sm text-ink-dim">没有匹配的用户</p>}

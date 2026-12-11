@@ -800,6 +800,7 @@ def test_system_settings_and_ai_test(client, staff_headers, monkeypatch):
     payload = {
         "allowed_file_extensions": ["txt", "png"],
         "max_file_size_bytes": 1024 * 1024,
+        "allowed_email_domains": ["hmvic.cn"],
         "ai_base_url": "https://api.example.com/v1",
         "api_key": "secret-ai-key",
         "ai_model": "test-model",
@@ -827,6 +828,7 @@ def test_system_settings_and_ai_test(client, staff_headers, monkeypatch):
     assert updated.json()["api_key_configured"] is True
     assert "api_key" not in updated.json()
     assert updated.json()["camera_width"] == 1920
+    assert updated.json()["allowed_email_domains"] == ["hmvic.cn"]
     assert updated.json()["screen_bitrate"] == 5_000_000
     assert updated.json()["smtp_configured"] is True
     assert "smtp_password" not in updated.json()
@@ -1181,3 +1183,60 @@ def test_user_email_and_phone(client, staff_headers):
     assert cleared.status_code == 200
     assert cleared.json()["email"] == ""
     assert cleared.json()["phone"] == ""
+
+
+def test_email_code_login_creates_regular_user(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr("app.routers.auth.send_email", lambda settings, recipient, subject, content: sent.append((recipient, content)))
+    email = "new.user@hmvic.cn"
+    requested = client.post("/api/v1/auth/email/code", json={"email": email})
+    assert requested.status_code == 200, requested.text
+    code = re.search(r"([0-9]{6})", sent[-1][1]).group(1)
+    logged_in = client.post("/api/v1/auth/email/login", json={"email": email, "code": code})
+    assert logged_in.status_code == 200, logged_in.text
+    user = logged_in.json()["user"]
+    assert user["email"] == email
+    assert user["role"] == "operator"
+    assert user["must_change_password"] is False
+
+    assert client.post("/api/v1/auth/email/login", json={"email": email, "code": code}).status_code == 401
+    assert client.post("/api/v1/auth/email/code", json={"email": "person@other.example"}).status_code == 403
+
+    requested_again = client.post("/api/v1/auth/email/code", json={"email": email})
+    assert requested_again.status_code == 200
+    next_code = re.search(r"([0-9]{6})", sent[-1][1]).group(1)
+    logged_in_again = client.post("/api/v1/auth/email/login", json={"email": email, "code": next_code})
+    assert logged_in_again.status_code == 200
+    assert logged_in_again.json()["user"]["id"] == user["id"]
+
+
+def test_meeting_invitations_for_users_and_external_emails(client, staff_headers, monkeypatch):
+    invited_user = client.post(
+        "/api/v1/users",
+        headers=staff_headers,
+        json={"username": "invited_user", "display_name": "受邀用户", "email": "invited@hmvic.cn", "password": "invited-password", "role": "operator"},
+    ).json()
+    sent = []
+    monkeypatch.setattr("app.routers.meetings.send_email", lambda settings, recipient, subject, content: sent.append((recipient, subject, content)))
+    created = client.post(
+        "/api/v1/meetings",
+        headers=staff_headers,
+        json={
+            "title": "邮箱邀请会议",
+            "host_name": "主持人",
+            "participant_user_ids": [invited_user["id"]],
+            "external_emails": ["guest@example.com"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["invited_count"] == 2
+    assert {item[0] for item in sent} == {"invited@hmvic.cn", "guest@example.com"}
+    assert all(created.json()["meeting_code"] in item[2] for item in sent)
+    assert all(created.json()["password"] in item[2] for item in sent)
+
+    invalid = client.post(
+        "/api/v1/meetings",
+        headers=staff_headers,
+        json={"title": "无效邀请", "host_name": "主持人", "external_emails": ["invalid-email"]},
+    )
+    assert invalid.status_code == 422

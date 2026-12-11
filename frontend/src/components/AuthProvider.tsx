@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { changePassword as changePasswordRequest, getCurrentUser, login as loginRequest, logout as logoutRequest } from '../api/endpoints';
+import { changePassword as changePasswordRequest, getCurrentUser, login as loginRequest, loginWithEmail as emailLoginRequest, logout as logoutRequest } from '../api/endpoints';
 import type { LoginResponse, User } from '../api/types';
 import { clearAuthSession, getAuthSession, setAuthSession } from '../lib/storage';
 
@@ -10,6 +10,7 @@ type AuthContextValue = {
   token: string;
   loading: boolean;
   login: (username: string, password: string, captchaId: string, captchaAnswer: string) => Promise<void>;
+  loginWithEmail: (email: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
 };
@@ -61,6 +62,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(next);
   }, []);
 
+  const loginWithEmail = useCallback(async (email: string, code: string) => {
+    const next = await emailLoginRequest(email.trim().toLowerCase(), code.trim());
+    setAuthSession(next);
+    setSession(next);
+  }, []);
+
   const logout = useCallback(async () => {
     const current = session;
     clearAuthSession();
@@ -81,9 +88,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     token: session?.token ?? '',
     loading,
     login,
+    loginWithEmail,
     logout,
     changePassword,
-  }), [session, loading, login, logout, changePassword]);
+  }), [session, loading, login, loginWithEmail, logout, changePassword]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

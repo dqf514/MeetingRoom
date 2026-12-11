@@ -49,6 +49,7 @@ def apply_schema_updates() -> None:
             "recording_auto_started": "BOOLEAN DEFAULT 0",
         },
         "system_settings": {
+            "allowed_email_domains": "JSON DEFAULT '[\"hmvic.cn\"]'",
             "camera_width": "INTEGER DEFAULT 1280",
             "camera_height": "INTEGER DEFAULT 720",
             "camera_framerate": "INTEGER DEFAULT 24",

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -26,7 +27,9 @@ from ..deps import (
 )
 from ..errors import AppError
 from ..events import emit
-from ..models import Meeting, ParticipantSession, Recording, Tenant, User, new_id, utcnow
+from ..mailer import send_email
+from ..models import Meeting, MeetingInvitation, ParticipantSession, Recording, Tenant, User, new_id, utcnow
+from ..settings_service import get_system_settings
 from ..pagination import decode_cursor, encode_cursor
 from ..schemas import (
     HostTransferOut,
@@ -130,10 +133,37 @@ async def _start_automatic_recording(meeting_id: str) -> None:
         logger.exception("会议自动录制启动失败: %s", meeting_id)
 
 
+def _send_meeting_invitations(meeting_id: str, password: str) -> None:
+    with SessionLocal() as db:
+        meeting = db.get(Meeting, meeting_id)
+        if meeting is None:
+            return
+        settings = get_system_settings(db, meeting.tenant_id)
+        invitations = db.query(MeetingInvitation).filter(MeetingInvitation.meeting_id == meeting_id, MeetingInvitation.sent_at.is_(None)).all()
+        for invitation in invitations:
+            if not invitation.email:
+                invitation.error = "用户未配置邮箱"
+                continue
+            content = f"邀请你参加 MeetingRoom 视频会议。\n\n会议主题：{meeting.title}\n会议号：{meeting.meeting_code}\n"
+            if meeting.description:
+                content += f"会议说明：{meeting.description}\n"
+            if password:
+                content += f"会议密码：{password}\n"
+            content += f"加入链接：{get_settings().web_base_url.rstrip('/')}/m/{meeting.meeting_code}"
+            try:
+                send_email(settings, invitation.email, f"会议邀请：{meeting.title}", content)
+                invitation.sent_at = utcnow()
+                invitation.error = ""
+            except (OSError, ValueError, RuntimeError) as exc:
+                invitation.error = str(exc)
+        db.commit()
+
+
 @router.post("", response_model=MeetingCreatedOut, status_code=201)
 async def create_meeting(
     payload: MeetingCreate,
     request: Request,
+    background_tasks: BackgroundTasks,
     auth: Auth = Depends(staff_auth),
     db: Session = Depends(get_db),
 ):
@@ -175,14 +205,34 @@ async def create_meeting(
         max_participants=payload.max_participants,
         expires_at=utcnow() + timedelta(hours=settings.meeting_ttl_hours),
     )
+    participant_ids = list(dict.fromkeys(payload.participant_user_ids))
+    invited_users = db.query(User).filter(User.id.in_(participant_ids), User.tenant_id == tenant.id, User.active.is_(True)).all() if participant_ids else []
+    if len(invited_users) != len(participant_ids):
+        raise AppError("participant_user_not_found", "部分参会用户不存在或已停用", 422)
+    external_emails = list(dict.fromkeys(email.strip().lower() for email in payload.external_emails if email.strip()))
+    if any(not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) for email in external_emails):
+        raise AppError("invalid_invitation_email", "外部参会邮箱格式不正确", 422)
+    internal_emails = {user.email for user in invited_users if user.email}
+    external_emails = [email for email in external_emails if email not in internal_emails]
+    invited_count = len(invited_users) + len(external_emails)
+    if invited_count + 1 > meeting.max_participants:
+        raise AppError("too_many_invitees", "邀请人数超过会议人数上限", 422)
     db.add(meeting)
+    db.flush()
+    for invited_user in invited_users:
+        db.add(MeetingInvitation(tenant_id=tenant.id, meeting_id=meeting.id, user_id=invited_user.id, email=invited_user.email))
+    for email in external_emails:
+        db.add(MeetingInvitation(tenant_id=tenant.id, meeting_id=meeting.id, email=email))
     db.commit()
     db.refresh(meeting)
+    if invited_count:
+        background_tasks.add_task(_send_meeting_invitations, meeting.id, password)
 
     body = MeetingCreatedOut(
         **meeting_out(meeting, db).model_dump(),
         password=password,
         host_token=host_token,
+        invited_count=invited_count,
     ).model_dump(mode="json")
     idempotency_store(db, tenant.id, endpoint, idem_key, 201, body)
     return JSONResponse(body, status_code=201)

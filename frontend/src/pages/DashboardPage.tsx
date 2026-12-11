@@ -53,6 +53,9 @@ export default function DashboardPage() {
   const [description, setDescription] = useState('');
   const [hostUserId, setHostUserId] = useState('');
   const [users, setUsers] = useState<User[]>([]);
+  const [participantUserIds, setParticipantUserIds] = useState<string[]>([]);
+  const [externalEmail, setExternalEmail] = useState('');
+  const [externalEmails, setExternalEmails] = useState<string[]>([]);
   const [maxParticipants, setMaxParticipants] = useState('');
   const [passwordRequired, setPasswordRequired] = useState(true);
   const [screenShareEnabled, setScreenShareEnabled] = useState(true);
@@ -74,6 +77,17 @@ export default function DashboardPage() {
     if (!accessCode) return;
     void listUserOptions(accessCode).then((page) => setUsers(page.items)).catch((error) => setCreateError(describeError(error)));
   }, [accessCode]);
+
+  function addExternalEmail() {
+    const email = externalEmail.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      setCreateError('请输入有效的外部参会邮箱');
+      return;
+    }
+    setExternalEmails((current) => current.includes(email) ? current : [...current, email]);
+    setExternalEmail('');
+    setCreateError('');
+  }
 
   async function handleCreate(event: React.FormEvent) {
     event.preventDefault();
@@ -100,6 +114,8 @@ export default function DashboardPage() {
         password_required: passwordRequired,
         screen_share_enabled: screenShareEnabled,
         recording_enabled: recordingEnabled,
+        participant_user_ids: participantUserIds,
+        external_emails: externalEmails,
       }, idempotencyKey);
       setHostToken(result.meeting_code, result.host_token);
       if (result.password) setKnownPassword(result.meeting_code, result.password);
@@ -108,6 +124,8 @@ export default function DashboardPage() {
       createKey.current = null;
       setTitle('');
       setDescription('');
+      setParticipantUserIds([]);
+      setExternalEmails([]);
       void loadRecent();
     } catch (error) {
       setCreateError(describeError(error));
@@ -180,6 +198,15 @@ export default function DashboardPage() {
                   onChange={(event) => setDescription(event.target.value)}
                 />
               </Field>
+              <Field label="内部参会人" hint={`${participantUserIds.length} 人已选`}>
+                <div className="max-h-40 overflow-y-auto rounded-xl border border-line bg-panel p-2">
+                  {users.map((account) => <label key={account.id} className="flex min-h-10 cursor-pointer items-center gap-3 rounded-lg px-2 hover:bg-panel-2"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={participantUserIds.includes(account.id)} onChange={() => setParticipantUserIds((current) => current.includes(account.id) ? current.filter((id) => id !== account.id) : [...current, account.id])} /><span className="min-w-0 flex-1 truncate text-sm text-ink">{account.display_name}</span><span className="truncate text-xs text-ink-faint">{account.email || `@${account.username}`}</span></label>)}
+                </div>
+              </Field>
+              <Field label="外部参会邮箱" hint="将发送会议邀请邮件">
+                <div className="flex gap-2"><input className={createInputClass} type="email" value={externalEmail} placeholder="guest@example.com" onChange={(event) => setExternalEmail(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addExternalEmail(); } }} /><Button variant="subtle" size="md" onClick={addExternalEmail}>添加</Button></div>
+                {externalEmails.length ? <div className="mt-2 flex flex-wrap gap-2">{externalEmails.map((email) => <span key={email} className="inline-flex items-center gap-1 rounded-lg bg-panel-2 px-2.5 py-1.5 text-xs text-ink-dim">{email}<button type="button" aria-label={`移除 ${email}`} className="cursor-pointer rounded p-0.5 hover:text-danger-soft" onClick={() => setExternalEmails((current) => current.filter((item) => item !== email))}><X aria-hidden="true" className="h-3.5 w-3.5" /></button></span>)}</div> : null}
+              </Field>
             </div>
             <div className="flex flex-col gap-3 rounded-xl bg-panel-2/35 p-3.5">
               <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-1">
@@ -203,6 +230,7 @@ export default function DashboardPage() {
             <div className="min-w-0">
               <h2 className="font-semibold text-ink">会议已创建</h2>
               <p className="mt-1 truncate text-sm text-ink-dim">{created.title} · {created.host_name}</p>
+              {created.invited_count ? <p className="mt-1 text-sm text-success">已添加 {created.invited_count} 位参会人，邀请邮件将自动发送。</p> : null}
             </div>
             <button type="button" className="ml-auto rounded-lg p-2 text-ink-dim hover:bg-panel-2 hover:text-ink" aria-label="收起创建结果" onClick={() => setCreated(null)}><X aria-hidden="true" className="h-4 w-4" /></button>
           </div>

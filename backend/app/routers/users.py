@@ -40,6 +40,8 @@ async def list_user_options(auth: Auth = Depends(staff_auth), db: Session = Depe
 async def create_user(payload: UserCreate, auth: Auth = Depends(admin_auth), db: Session = Depends(get_db)):
     username = payload.username.strip().lower()
     email, phone = normalize_contacts(payload.email, payload.phone)
+    if email and db.query(User).filter(User.tenant_id == auth.tenant_id, User.email == email).first() is not None:
+        raise AppError("email_exists", "该邮箱已绑定其他用户", 409)
     if db.query(User).filter(User.tenant_id == auth.tenant_id, User.username == username).first() is not None:
         raise AppError("username_exists", "该用户名已存在", 409)
     user = User(
@@ -66,7 +68,7 @@ async def update_user(user_id: str, payload: UserPatch, auth: Auth = Depends(adm
     removing_admin = user.role == "admin" and user.active and (payload.role == "operator" or payload.active is False)
     if removing_admin:
         if user.id == auth.user_id:
-            raise AppError("cannot_demote_self", "不能停用或降级当前登录的高级管理员", 409)
+            raise AppError("cannot_demote_self", "不能停用或降级当前登录的管理员", 409)
         other_admins = db.query(User).filter(
             User.tenant_id == auth.tenant_id,
             User.role == "admin",
@@ -74,7 +76,7 @@ async def update_user(user_id: str, payload: UserPatch, auth: Auth = Depends(adm
             User.id != user.id,
         ).count()
         if other_admins == 0:
-            raise AppError("last_admin_required", "系统至少需要保留一名高级管理员", 409)
+            raise AppError("last_admin_required", "系统至少需要保留一名管理员", 409)
     if user.id == auth.user_id and payload.active is False:
         raise AppError("cannot_demote_self", "不能停用当前登录账号", 409)
 
@@ -82,6 +84,8 @@ async def update_user(user_id: str, payload: UserPatch, auth: Auth = Depends(adm
         user.display_name = payload.display_name.strip()
     if payload.email is not None or payload.phone is not None:
         email, phone = normalize_contacts(payload.email if payload.email is not None else user.email, payload.phone if payload.phone is not None else user.phone)
+        if email and db.query(User).filter(User.tenant_id == auth.tenant_id, User.email == email, User.id != user.id).first() is not None:
+            raise AppError("email_exists", "该邮箱已绑定其他用户", 409)
         user.email = email
         user.phone = phone
     if payload.role is not None:

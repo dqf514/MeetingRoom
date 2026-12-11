@@ -1,3 +1,5 @@
+import asyncio
+import re
 import secrets
 from datetime import timedelta
 
@@ -7,10 +9,12 @@ from sqlalchemy.orm import Session
 from ..captcha import consume_captcha, issue_captcha
 from ..config import get_settings
 from ..db import get_db
-from ..deps import Auth, session_token_hash, user_auth
+from ..deps import Auth, default_tenant, session_token_hash, user_auth
 from ..errors import AppError
-from ..models import AuthSession, User, utcnow
-from ..schemas import CaptchaOut, LoginRequest, LoginResponse, PasswordChange, UserOut
+from ..mailer import send_email
+from ..models import AuthSession, EmailLoginCode, User, utcnow
+from ..schemas import CaptchaOut, EmailCodeOut, EmailCodeRequest, EmailLoginRequest, LoginRequest, LoginResponse, PasswordChange, UserOut
+from ..settings_service import get_system_settings
 from ..security import client_ip, hash_secret, rate_limiter, verify_secret
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -50,6 +54,10 @@ async def login(payload: LoginRequest, request: Request, db: Session = Depends(g
     if user is None or not verify_secret(payload.password, user.password_hash):
         raise AppError("invalid_credentials", "用户名或密码错误", 401)
 
+    return create_login_response(db, user)
+
+
+def create_login_response(db: Session, user: User) -> LoginResponse:
     now = utcnow()
     db.query(AuthSession).filter(AuthSession.expires_at <= now).delete(synchronize_session=False)
     token = secrets.token_urlsafe(32)
@@ -64,6 +72,80 @@ async def login(payload: LoginRequest, request: Request, db: Session = Depends(g
     db.add(session)
     db.commit()
     return LoginResponse(token=token, user=user_out(user), expires_at=expires_at)
+
+
+def normalize_login_email(value: str) -> str:
+    email = value.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise AppError("invalid_email", "邮箱格式不正确", 422)
+    return email
+
+
+def ensure_email_domain_allowed(db: Session, email: str) -> None:
+    tenant = default_tenant(db)
+    domains = get_system_settings(db, tenant.id).allowed_email_domains
+    if email.rsplit("@", 1)[1] not in domains:
+        raise AppError("email_domain_not_allowed", "该邮箱后缀不在允许登录范围内", 403)
+
+
+@router.post("/email/code", response_model=EmailCodeOut)
+async def request_email_code(payload: EmailCodeRequest, request: Request, db: Session = Depends(get_db)):
+    email = normalize_login_email(payload.email)
+    ensure_email_domain_allowed(db, email)
+    if not rate_limiter.allow(f"email-code:{client_ip(request)}:{email}", 5, 60):
+        raise AppError("too_many_attempts", "验证码发送过于频繁，请稍后再试", 429)
+    now = utcnow()
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    db.query(EmailLoginCode).filter(EmailLoginCode.email == email, EmailLoginCode.consumed_at.is_(None)).update({"consumed_at": now})
+    db.add(EmailLoginCode(email=email, code_hash=hash_secret(code), expires_at=now + timedelta(minutes=10)))
+    db.commit()
+    try:
+        await asyncio.to_thread(send_email, get_system_settings(db, default_tenant(db).id), email, "MeetingRoom 登录验证码", f"你的登录验证码是 {code}，10 分钟内有效。请勿将验证码告诉他人。")
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise AppError("email_send_failed", f"验证码邮件发送失败：{exc}", 502) from exc
+    return EmailCodeOut(ok=True, detail="验证码已发送至你的邮箱，10 分钟内有效")
+
+
+@router.post("/email/login", response_model=LoginResponse)
+async def email_login(payload: EmailLoginRequest, request: Request, db: Session = Depends(get_db)):
+    email = normalize_login_email(payload.email)
+    ensure_email_domain_allowed(db, email)
+    if not rate_limiter.allow(f"email-login:{client_ip(request)}:{email}", 8, 60):
+        raise AppError("too_many_attempts", "登录尝试过于频繁，请稍后再试", 429)
+    record = db.query(EmailLoginCode).filter(EmailLoginCode.email == email, EmailLoginCode.consumed_at.is_(None)).order_by(EmailLoginCode.created_at.desc()).first()
+    now = utcnow()
+    if record is None or record.expires_at <= now or record.attempts >= 5 or not verify_secret(payload.code, record.code_hash):
+        if record is not None:
+            record.attempts += 1
+            if record.attempts >= 5:
+                record.consumed_at = now
+            db.commit()
+        raise AppError("invalid_email_code", "邮箱验证码不正确或已过期", 401)
+    record.consumed_at = now
+    tenant = default_tenant(db)
+    user = db.query(User).filter(User.tenant_id == tenant.id, User.email == email).first()
+    if user is not None and not user.active:
+        raise AppError("account_disabled", "账号已停用，请联系管理员", 403)
+    if user is None:
+        base = re.sub(r"[^a-z0-9_.-]", "", email.split("@", 1)[0])[:24] or "user"
+        username = base
+        suffix = 1
+        while db.query(User).filter(User.tenant_id == tenant.id, User.username == username).first() is not None:
+            suffix += 1
+            username = f"{base}{suffix}"
+        user = User(
+            tenant_id=tenant.id,
+            username=username,
+            display_name=email.split("@", 1)[0],
+            email=email,
+            password_hash=hash_secret(secrets.token_urlsafe(32)),
+            role="operator",
+            active=True,
+            must_change_password=False,
+        )
+        db.add(user)
+    db.commit()
+    return create_login_response(db, user)
 
 
 @router.get("/me", response_model=UserOut)
