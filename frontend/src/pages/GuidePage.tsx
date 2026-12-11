@@ -15,6 +15,7 @@ import type { ApiKeyCreated, ApiKeyInfo, Health, Tenant, Usage, WebhookSubscript
 import { AIModelManagement } from '../components/AIModelManagement';
 import { AuditManagement } from '../components/AuditManagement';
 import { AuthDialog } from '../components/AuthDialog';
+import { BrandSettings } from '../components/BrandSettings';
 import { useAuth } from '../components/AuthProvider';
 import { PageHeader } from '../components/PageHeader';
 import { usePageTitle } from '../components/PageTitle';
@@ -38,6 +39,7 @@ import {
 } from '../components/ui';
 import { describeError } from '../lib/errors';
 import { formatBytes, formatDateTime, formatNumber, todayISO } from '../lib/format';
+import { useI18n } from '../i18n/I18nProvider';
 
 const WEBHOOK_EVENTS = [
   { name: 'meeting.started', desc: '会议开始（首位参会者加入）' },
@@ -56,6 +58,7 @@ const GUIDE_SECTIONS = [
   { id: 'integrations', label: '开放集成', adminOnly: false },
   { id: 'ai', label: 'AI 与模型', adminOnly: true },
   { id: 'audit', label: '审计日志', adminOnly: true },
+  { id: 'brand', label: '品牌设置', adminOnly: true },
   { id: 'settings', label: '系统设置', adminOnly: true },
 ] as const;
 type GuideSection = (typeof GUIDE_SECTIONS)[number]['id'];
@@ -63,6 +66,7 @@ type GuideSection = (typeof GUIDE_SECTIONS)[number]['id'];
 export default function GuidePage() {
   usePageTitle('系统管理');
   const { token: accessCode, user } = useAuth();
+  const { t } = useI18n();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [section, setSection] = useState<GuideSection>('overview');
 
@@ -344,14 +348,14 @@ export default function GuidePage() {
               {SIGNING_STRING}
             </pre>
             <p>
-              签名算法：<code className="text-ink">X-Signature = hex(HMAC-SHA256(secret, 签名串))</code>
+              签名算法：<code className="text-ink">X-Signature = hex(HMAC-SHA256(secret, {t('签名串')}))</code>
               ，其中 secret 为创建 API 密钥时一次性返回的 secret。服务端以相同算法重算并做常量时间比对。
             </p>
             <p>curl 示例（KEY / SECRET 为占位变量）：</p>
             <pre className="overflow-x-auto rounded-xl border border-line/70 bg-panel-2/45 p-3 font-mono text-xs leading-5 text-ink">
               {[
                 'TS=$(date +%s); NONCE=$(head -c 8 /dev/urandom | xxd -p)',
-                'BODY=\'{"title":"周例会","host_name":"张三"}\'',
+                'BODY=\'{"title":"Weekly review","host_name":"Zhang San"}\'',
                 'BODY_HASH=$(printf %s "$BODY" | sha256sum | cut -d" " -f1)',
                 'SIGN_STRING="POST\\n/api/v1/meetings\\n\\n$TS\\n$NONCE\\n$BODY_HASH"',
                 'SIG=$(printf %b "$SIGN_STRING" | openssl dgst -sha256 -hmac "$SECRET" -hex | awk \'{print $2}\')',
@@ -363,7 +367,7 @@ export default function GuidePage() {
             </pre>
             <p>
               错误响应统一为 <code className="text-ink">{'{"error":{"code":"...","message":"..."}}'}</code>
-              。完整接口定义见{' '}
+              {t('。完整接口定义见')}{' '}
               <a href="/api/docs" target="_blank" rel="noreferrer" className="text-link hover:underline">
                 /api/docs
               </a>
@@ -505,7 +509,7 @@ export default function GuidePage() {
               <code className="text-ink-dim">X-Webhook-Timestamp</code>、
               <code className="text-ink-dim">X-Webhook-Delivery</code>，
               <code className="text-ink-dim">
-                X-Webhook-Signature = &quot;sha256=&quot; + hex(HMAC-SHA256(secret, timestamp + &quot;.&quot; + 原始请求体))
+                X-Webhook-Signature = &quot;sha256=&quot; + hex(HMAC-SHA256(secret, timestamp + &quot;.&quot; + {t('原始请求体')}))
               </code>
               。失败后按指数退避重试，最多 5 次。
             </p>
@@ -723,6 +727,7 @@ export default function GuidePage() {
 
       {section === 'ai' && accessCode && user?.role === 'admin' ? <AIModelManagement token={accessCode} /> : null}
       {section === 'audit' && accessCode && user?.role === 'admin' ? <AuditManagement token={accessCode} /> : null}
+      {section === 'brand' ? <BrandSettings /> : null}
       {section === 'settings' ? <SystemMediaSettings /> : null}
       </div>
 

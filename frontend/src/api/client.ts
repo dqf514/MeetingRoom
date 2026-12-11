@@ -1,5 +1,6 @@
 import { fetch as desktopFetch } from '@tauri-apps/plugin-http';
 import { getDesktopServerOrigin, isDesktop } from '../lib/desktop';
+import { translateError } from '../i18n/core';
 
 const rawBase = import.meta.env.VITE_API_BASE || '/api/v1';
 
@@ -53,21 +54,21 @@ function buildQuery(query?: Record<string, QueryValue>): string {
 function defaultMessage(status: number): string {
   switch (status) {
     case 400:
-      return '请求参数有误';
+      return translateError('请求参数有误');
     case 401:
-      return '登录已失效或凭证无效，请重新登录';
+      return translateError('登录已失效或凭证无效，请重新登录');
     case 403:
-      return '无权限执行该操作';
+      return translateError('无权限执行该操作');
     case 404:
-      return '资源不存在';
+      return translateError('资源不存在');
     case 409:
-      return '操作冲突，请刷新后重试';
+      return translateError('操作冲突，请刷新后重试');
     case 422:
-      return '请求参数校验失败';
+      return translateError('请求参数校验失败');
     case 429:
-      return '请求过于频繁，请稍后再试';
+      return translateError('请求过于频繁，请稍后再试');
     default:
-      return status >= 500 ? '服务器内部错误' : '请求失败';
+      return status >= 500 ? translateError('服务器内部错误') : translateError('请求失败');
   }
 }
 
@@ -152,10 +153,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     });
   } catch (err) {
     if (controller?.signal.aborted) {
-      throw new ApiError('request_timeout', '请求超时，请检查网络后重试', 0);
+      throw new ApiError('request_timeout', translateError('请求超时，请检查网络后重试'), 0);
     }
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
-    throw new ApiError('network_error', '网络异常，无法连接服务器', 0);
+    throw new ApiError('network_error', translateError('网络异常，无法连接服务器'), 0);
   } finally {
     if (timeout !== undefined) globalThis.clearTimeout(timeout);
   }
@@ -175,6 +176,6 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   try {
     return JSON.parse(text) as T;
   } catch {
-    throw new ApiError('invalid_response', '服务器返回了无法解析的数据', res.status);
+    throw new ApiError('invalid_response', translateError('服务器返回了无法解析的数据'), res.status);
   }
 }

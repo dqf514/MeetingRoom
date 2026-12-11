@@ -13,6 +13,7 @@ import { describeError } from '../lib/errors';
 import { formatBytes, formatDateTime, formatDuration } from '../lib/format';
 import { meetingStatusMeta, recordingStatusMeta } from '../lib/status';
 import { resolveHostToken } from '../lib/storage';
+import { useI18n } from '../i18n/I18nProvider';
 
 const PAGE_SIZE = 10;
 
@@ -30,6 +31,7 @@ function activityText(activity: MeetingActivity): string {
 export default function MeetingHistoryPage() {
   usePageTitle('会议历史');
   const { token: accessCode, user } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [items, setItems] = useState<Meeting[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -135,7 +137,7 @@ export default function MeetingHistoryPage() {
         </Panel>;
       })}</div>}
 
-      <div className="flex items-center justify-between text-xs text-ink-faint"><span>第 {stack.length + 1} 页 · 每页 {PAGE_SIZE} 场</span><div className="flex gap-2"><Button size="xs" variant="subtle" disabled={stack.length === 0 || loading} onClick={() => { const previous = stack[stack.length - 1]; setStack((current) => current.slice(0, -1)); void load(previous); }}>上一页</Button><Button size="xs" variant="subtle" disabled={!nextCursor || loading} onClick={() => { setStack((current) => [...current, cursor]); void load(nextCursor); }}>下一页</Button></div></div>
+      <div className="flex items-center justify-between text-xs text-ink-faint"><span>{t('第 {page} 页 · 每页 {count} 场', { page: stack.length + 1, count: PAGE_SIZE })}</span><div className="flex gap-2"><Button size="xs" variant="subtle" disabled={stack.length === 0 || loading} onClick={() => { const previous = stack[stack.length - 1]; setStack((current) => current.slice(0, -1)); void load(previous); }}>上一页</Button><Button size="xs" variant="subtle" disabled={!nextCursor || loading} onClick={() => { setStack((current) => [...current, cursor]); void load(nextCursor); }}>下一页</Button></div></div>
       <MeetingSettingsDialog meeting={editingMeeting} users={users} open={Boolean(editingMeeting)} onClose={() => setEditingMeeting(null)} onUpdated={() => { setEditingMeeting(null); void load(cursor); }} onEnded={() => { setEditingMeeting(null); void load(cursor); }} />
     </div>
   );

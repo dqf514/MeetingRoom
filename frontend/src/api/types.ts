@@ -1,3 +1,5 @@
+export type Branding = { name: string; logo_url: string; version: number };
+
 export type UserRole = 'operator' | 'admin';
 export type User = {
   id: string;
@@ -282,4 +284,5 @@ export type SystemSettings = MediaPolicy & {
   smtp_username: string;
   smtp_from_name: string;
   smtp_configured: boolean;
+  empty_timeout_minutes: number;
 };

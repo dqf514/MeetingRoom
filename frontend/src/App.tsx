@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './components/AuthProvider';
+import { BrandProvider } from './components/BrandProvider';
 import { ConsoleLayout } from './components/ConsoleLayout';
 import { PageTitleProvider } from './components/PageTitle';
 import { RequireAuth } from './components/RequireAuth';
 import { ReminderCenter } from './components/ReminderCenter';
 import { ThemeProvider } from './components/ThemeProvider';
+import { I18nProvider, useI18n } from './i18n/I18nProvider';
 import { TopBar } from './components/TopBar';
 import { Loading } from './components/ui';
 import HomePage from './pages/HomePage';
@@ -40,8 +42,11 @@ function RouteFocus() {
 
 function Main() {
   const { pathname } = useLocation();
+  const { t } = useI18n();
   const inMeeting = pathname.startsWith('/m/');
   return (
+    <>
+    <a href="#main-content" className="skip-link">{t('跳到主要内容')}</a>
     <main id="main-content" tabIndex={-1} className={`min-h-0 flex-1 overflow-auto outline-none ${inMeeting ? 'pb-0' : 'pb-20 md:pb-0'}`}>
       <Suspense fallback={<Loading label="正在加载页面…" />}>
         <Routes>
@@ -61,6 +66,7 @@ function Main() {
         </Routes>
       </Suspense>
     </main>
+    </>
   );
 }
 
@@ -68,17 +74,20 @@ export default function App() {
   return (
     <BrowserRouter>
       <ThemeProvider>
+      <BrandProvider>
+      <I18nProvider>
       <PageTitleProvider>
         <AuthProvider>
         <RouteFocus />
         <div className="flex h-full min-h-0 flex-col bg-bg text-ink">
-          <a href="#main-content" className="skip-link">跳到主要内容</a>
           <TopBar />
           <ReminderCenter />
           <Main />
         </div>
         </AuthProvider>
       </PageTitleProvider>
+      </I18nProvider>
+      </BrandProvider>
       </ThemeProvider>
     </BrowserRouter>
   );

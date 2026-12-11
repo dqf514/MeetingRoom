@@ -2,6 +2,7 @@ import { ApiError, apiRequest, getApiBase } from './client';
 import type {
   ApiKeyCreated,
   ApiKeyInfo,
+  Branding,
   AIModel,
   AIModelInput,
   AIUsage,
@@ -405,4 +406,17 @@ export function listAuditLogs(accessCode: string, params: { action?: string; act
 
 export function exportAuditLogs(accessCode: string, params: { action?: string; actor?: string; from?: string; to?: string } = {}): Promise<Blob> {
   return apiRequest<Blob>('/audit/export', { accessCode, query: { ...params }, responseType: 'blob' });
+}
+
+
+export function getBranding(): Promise<Branding> {
+  return apiRequest<Branding>('/settings/branding');
+}
+
+export function updateBranding(accessCode: string, name: string): Promise<Branding> {
+  return apiRequest<Branding>('/settings/branding', { method: 'PUT', accessCode, body: { name } });
+}
+
+export function uploadBrandLogo(accessCode: string, mimeType: string, contentBase64: string): Promise<Branding> {
+  return apiRequest<Branding>('/settings/branding/logo', { method: 'POST', accessCode, body: { mime_type: mimeType, content_base64: contentBase64 } });
 }

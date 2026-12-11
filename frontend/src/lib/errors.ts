@@ -1,4 +1,5 @@
 import { ApiError } from '../api/client';
+import { translateError } from '../i18n/core';
 
 const CODE_MESSAGES: Record<string, string> = {
   invalid_password: '会议密码不正确，请核对后重试',
@@ -39,10 +40,10 @@ const CODE_MESSAGES: Record<string, string> = {
 /** Human readable (简体中文) description for any thrown error. */
 export function describeError(err: unknown): string {
   if (err instanceof ApiError) {
-    return CODE_MESSAGES[err.code] ?? err.message ?? '请求失败';
+    return translateError(CODE_MESSAGES[err.code] ?? err.message ?? '请求失败');
   }
-  if (err instanceof Error && err.message) return err.message;
-  return '未知错误';
+  if (err instanceof Error && err.message) return translateError(err.message);
+  return translateError('未知错误');
 }
 
 /** Error code if the failure came from the API. */

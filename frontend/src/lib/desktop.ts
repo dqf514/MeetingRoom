@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { translateError } from '../i18n/core';
 
 const SERVER_ORIGIN_KEY = 'meetingroom_server_origin';
 
@@ -8,7 +9,7 @@ export function isDesktop(): boolean {
 
 export function normalizeServerOrigin(value: string): string {
   const url = new URL(value.trim());
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('请输入有效的 HTTP 或 HTTPS 服务器地址');
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error(translateError('请输入有效的 HTTP 或 HTTPS 服务器地址'));
   return url.origin;
 }
 

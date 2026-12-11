@@ -41,6 +41,7 @@ export function SystemMediaSettings() {
         allowed_file_extensions: extensions.split(/[,，\s]+/).filter(Boolean),
         max_file_size_bytes: Math.max(1, maxMB) * 1024 * 1024,
         allowed_email_domains: emailDomains.split(/[,，\s]+/).filter(Boolean),
+        empty_timeout_minutes: settings.empty_timeout_minutes,
         camera_width: settings.camera_width,
         camera_height: settings.camera_height,
         camera_framerate: settings.camera_framerate,
@@ -133,6 +134,12 @@ export function SystemMediaSettings() {
           </div>
           {error ? <ErrorText>{error}</ErrorText> : null}
           {message ? <p role="status" className="text-sm text-success">{message}</p> : null}
+        </div>
+      </Panel>
+      <Panel title="会议资源" description="会议开始过且连续无参会者达到设定时长后，自动关闭以释放媒体资源">
+        <div className="grid items-end gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
+          <Field label="空会议自动关闭" hint="分钟，1–1440"><input className={inputClass} type="number" min={1} max={1440} value={settings.empty_timeout_minutes} onChange={(event) => setSettings((current) => current ? { ...current, empty_timeout_minutes: Math.max(1, Math.min(1440, Number(event.target.value))) } : current)} /></Field>
+          <p className="text-xs leading-5 text-ink-dim">默认 15 分钟。有人入会会取消计时；未来日程不会被自动删除。</p>
         </div>
       </Panel>
       <Panel title="会议文件设置" description="限制聊天文件格式和单个文件大小，服务端会再次校验">

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from app.ai_service import process_recording_ai
 from app.db import SessionLocal
-from app.maintenance import purge_deleted_recordings
+from app.maintenance import close_empty_meetings, purge_deleted_recordings
 from app.models import AIModel, AIUsage, AuditLog, Meeting, MeetingReminder, ParticipantSession, Recording, SystemSetting, utcnow
 from app.reminder_service import process_due_reminders
 from app.routers.webhooks import _handle_livekit_event
@@ -1418,3 +1418,50 @@ def test_user_can_edit_own_profile_but_not_roles(client, staff_headers):
     current = client.get("/api/v1/auth/me", headers=staff_headers)
     assert current.json()["display_name"] == "管理员新姓名"
     assert client.patch("/api/v1/auth/profile", headers=staff_headers, json={"display_name": "管理员", "email": "invalid", "phone": ""}).status_code == 422
+
+
+def test_branding_name_logo_upload_and_public_read(client, staff_headers):
+    default = client.get("/api/v1/settings/branding")
+    assert default.status_code == 200
+    assert default.json()["name"] == "MeetingRoom"
+    updated = client.put("/api/v1/settings/branding", headers=staff_headers, json={"name": "HMVIC Meet"})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["name"] == "HMVIC Meet"
+
+    assert client.post("/api/v1/settings/branding/logo", headers=staff_headers, json={"mime_type": "image/png", "content_base64": "QUJD"}).status_code == 422
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    uploaded = client.post("/api/v1/settings/branding/logo", headers=staff_headers, json={"mime_type": "image/png", "content_base64": base64.b64encode(png).decode()})
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["version"] > 0
+    logo = client.get(uploaded.json()["logo_url"])
+    assert logo.status_code == 200
+    assert logo.headers["content-type"] == "image/png"
+    assert logo.content == png
+
+
+def test_empty_active_meeting_closes_after_configured_timeout(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers, "空会议自动关闭")
+    joined = client.post(f"/api/v1/meetings/{meeting['meeting_code']}/join", json={"password": meeting["password"], "display_name": "参会者"})
+    identity = joined.json()["participant"]["identity"]
+    event = SimpleNamespace(event="participant_left", room=SimpleNamespace(name=meeting["room_name"]), participant=SimpleNamespace(identity=identity, name="参会者", attributes={"role": "participant"}))
+    with SessionLocal() as db:
+        _handle_livekit_event(db, event)
+        current = db.get(Meeting, meeting["id"])
+        assert current.empty_since is not None
+        current.empty_since = utcnow() - timedelta(minutes=16)
+        db.commit()
+
+    import asyncio
+    assert asyncio.run(close_empty_meetings()) == 1
+    with SessionLocal() as db:
+        assert db.get(Meeting, meeting["id"]).status == "ended"
+
+    recent = create_meeting_for(client, staff_headers, "暂不关闭")
+    client.post(f"/api/v1/meetings/{recent['meeting_code']}/join", json={"password": recent["password"], "display_name": "参会者"})
+    with SessionLocal() as db:
+        current = db.get(Meeting, recent["id"])
+        current.empty_since = utcnow()
+        db.commit()
+    assert asyncio.run(close_empty_meetings()) == 0
+    with SessionLocal() as db:
+        assert db.get(Meeting, recent["id"]).status == "active"

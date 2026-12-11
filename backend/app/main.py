@@ -14,7 +14,7 @@ from .db import Base, SessionLocal, apply_schema_updates, engine
 from .deps import default_tenant, ensure_default_admin
 from .errors import AppError, register_error_handlers
 from .events import delivery_worker
-from .maintenance import recording_cleanup_worker
+from .maintenance import empty_meeting_cleanup_worker, recording_cleanup_worker
 from .reminder_service import reminder_worker
 from .routers import admin, ai, audit as audit_router, auth, collaboration, health, meetings, recordings, reminders, settings as settings_router, users, webhooks
 
@@ -38,12 +38,13 @@ async def lifespan(_app: FastAPI):
     worker = asyncio.create_task(delivery_worker())
     cleanup_worker = asyncio.create_task(recording_cleanup_worker())
     meeting_reminder_worker = asyncio.create_task(reminder_worker())
+    empty_meeting_worker = asyncio.create_task(empty_meeting_cleanup_worker())
     try:
         yield
     finally:
-        for task in (worker, cleanup_worker, meeting_reminder_worker):
+        for task in (worker, cleanup_worker, meeting_reminder_worker, empty_meeting_worker):
             task.cancel()
-        for task in (worker, cleanup_worker, meeting_reminder_worker):
+        for task in (worker, cleanup_worker, meeting_reminder_worker, empty_meeting_worker):
             try:
                 await task
             except asyncio.CancelledError:

@@ -5,10 +5,12 @@ import type { AuditLog } from '../api/types';
 import { describeError } from '../lib/errors';
 import { formatDateTime, todayISO } from '../lib/format';
 import { Badge, Button, EmptyHint, ErrorText, Field, Panel, inputClass, tableClass, tdClass, thClass } from './ui';
+import { useI18n } from '../i18n/I18nProvider';
 
 const ROLE_LABELS: Record<string, string> = { admin: '管理员', operator: '用户', system: '系统', anonymous: '匿名', integration: '集成', host: '主持人' };
 
 export function AuditManagement({ token }: { token: string }) {
+  const { t } = useI18n();
   const [items, setItems] = useState<AuditLog[]>([]);
   const [action, setAction] = useState('');
   const [actor, setActor] = useState('');
@@ -75,7 +77,7 @@ export function AuditManagement({ token }: { token: string }) {
           return <tr key={item.id}><td className={`${tdClass} whitespace-nowrap text-ink-dim`}>{formatDateTime(item.created_at)}</td><td className={tdClass}><div className="font-medium text-ink">{item.actor_name}</div><div className="mt-1 text-xs text-ink-faint">{ROLE_LABELS[item.actor_role] ?? item.actor_role}</div></td><td className={`${tdClass} max-w-md break-all font-mono text-xs`}>{item.action}</td><td className={tdClass}><div>{item.target_type || '—'}</div><div className="mt-1 font-mono text-xs text-ink-faint">{item.target_id || '—'}</div></td><td className={tdClass}><Badge tone={success ? 'ok' : 'danger'}>{status ?? '已记录'}</Badge></td><td className={`${tdClass} font-mono text-xs text-ink-dim`}>{item.ip_address || '—'}</td></tr>;
         })}</tbody></table></div>}
       </Panel>
-      <div className="flex items-center justify-between text-xs text-ink-faint"><span>第 {stack.length + 1} 页</span><div className="flex gap-2"><Button variant="subtle" size="xs" disabled={!stack.length || loading} onClick={() => { const previous = stack[stack.length - 1]; setStack((current) => current.slice(0, -1)); void load(previous); }}>上一页</Button><Button variant="subtle" size="xs" disabled={!nextCursor || loading} onClick={() => { setStack((current) => [...current, cursor]); void load(nextCursor); }}>下一页</Button></div></div>
+      <div className="flex items-center justify-between text-xs text-ink-faint"><span>{t('第 {page} 页', { page: stack.length + 1 })}</span><div className="flex gap-2"><Button variant="subtle" size="xs" disabled={!stack.length || loading} onClick={() => { const previous = stack[stack.length - 1]; setStack((current) => current.slice(0, -1)); void load(previous); }}>上一页</Button><Button variant="subtle" size="xs" disabled={!nextCursor || loading} onClick={() => { setStack((current) => [...current, cursor]); void load(nextCursor); }}>下一页</Button></div></div>
     </>
   );
 }

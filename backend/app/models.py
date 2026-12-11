@@ -139,6 +139,7 @@ class Meeting(Base):
     reminder_minutes: Mapped[list[int]] = mapped_column(JSON, default=lambda: [15])
     email_reminder: Mapped[bool] = mapped_column(Boolean, default=True)
     desktop_reminder: Mapped[bool] = mapped_column(Boolean, default=True)
+    empty_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
 
 
 class MeetingReminder(Base):
@@ -232,6 +233,11 @@ class SystemSetting(Base):
     allowed_file_extensions: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "png", "jpg", "jpeg", "gif", "webp", "zip"])
     max_file_size_bytes: Mapped[int] = mapped_column(BigInteger, default=10 * 1024 * 1024)
     allowed_email_domains: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["hmvic.cn"])
+    brand_name: Mapped[str] = mapped_column(String(60), default="MeetingRoom")
+    brand_logo_data: Mapped[str] = mapped_column(Text, default="")
+    brand_logo_mime: Mapped[str] = mapped_column(String(64), default="")
+    brand_logo_updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    empty_timeout_minutes: Mapped[int] = mapped_column(Integer, default=15)
     camera_width: Mapped[int] = mapped_column(Integer, default=1280)
     camera_height: Mapped[int] = mapped_column(Integer, default=720)
     camera_framerate: Mapped[int] = mapped_column(Integer, default=24)

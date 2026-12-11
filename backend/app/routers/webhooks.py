@@ -66,6 +66,7 @@ def _handle_livekit_event(db: Session, event) -> None:
                 .all()
             ):
                 session.left_at = now
+            meeting.empty_since = now
     elif name in {"participant_joined", "participant_left"}:
         participant = event.participant
         if participant is None or not participant.identity.startswith("u_"):
@@ -73,6 +74,7 @@ def _handle_livekit_event(db: Session, event) -> None:
         display_name = participant.name or participant.identity
         role = participant.attributes.get("role", "participant") if participant.attributes else "participant"
         if name == "participant_joined":
+            meeting.empty_since = None
             session = (
                 db.query(ParticipantSession)
                 .filter(
@@ -115,6 +117,9 @@ def _handle_livekit_event(db: Session, event) -> None:
                 .all()
             ):
                 session.left_at = now
+            db.flush()
+            open_sessions = db.query(ParticipantSession).filter(ParticipantSession.meeting_id == meeting.id, ParticipantSession.left_at.is_(None)).count()
+            meeting.empty_since = now if open_sessions == 0 else None
             emit(
                 db,
                 meeting.tenant_id,

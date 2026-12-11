@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarPlus, CheckCircle2, RefreshCw, Video, X } from 'lucide-react';
+import { ArrowRight, CalendarPlus, CheckCircle2, RefreshCw, Video, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { createMeeting, listMeetings, listUserOptions } from '../api/endpoints';
@@ -18,6 +18,7 @@ import {
   ErrorText,
   Field,
   Loading,
+  Modal,
   Panel,
   inputClass,
   tableClass,
@@ -28,6 +29,7 @@ import { describeError } from '../lib/errors';
 import { addMinutesToLocal, defaultMeetingStart, formatDateTime, fromDateTimeLocal, todayISO } from '../lib/format';
 import { meetingStatusMeta } from '../lib/status';
 import { setHostToken, setKnownPassword, setLastDisplayName } from '../lib/storage';
+import { useI18n } from '../i18n/I18nProvider';
 
 const createInputClass = `${inputClass} create-meeting-input h-12 bg-panel text-[15px]`;
 
@@ -50,6 +52,7 @@ export default function DashboardPage() {
   usePageTitle('会议控制台');
   const navigate = useNavigate();
   const { token: accessCode, user } = useAuth();
+  const { t } = useI18n();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [hostUserId, setHostUserId] = useState('');
@@ -71,6 +74,12 @@ export default function DashboardPage() {
   const [createError, setCreateError] = useState('');
   const [created, setCreated] = useState<MeetingCreated | null>(null);
   const [editingMeeting, setEditingMeeting] = useState<Meeting | null>(null);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickPasswordRequired, setQuickPasswordRequired] = useState(true);
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickError, setQuickError] = useState('');
+  const quickKey = useRef<string | null>(null);
   const createKey = useRef<string | null>(null);
   const [recent, setRecent] = useState<Meeting[]>([]);
   const [recentLoading, setRecentLoading] = useState(false);
@@ -104,6 +113,46 @@ export default function DashboardPage() {
     }
     const completed = value.slice(0, -1);
     if (!completed.trim() || addExternalEmail(completed)) setExternalEmail('');
+  }
+
+  function openQuickMeeting() {
+    const name = user?.display_name.trim() || user?.username || '我';
+    setQuickTitle(t('{name}的快速会议', { name }));
+    setQuickPasswordRequired(true);
+    setQuickError('');
+    quickKey.current = null;
+    setQuickOpen(true);
+  }
+
+  async function createQuickMeeting(event: React.FormEvent) {
+    event.preventDefault();
+    if (!quickTitle.trim() || !user) {
+      setQuickError('请输入会议名称');
+      return;
+    }
+    setQuickBusy(true);
+    setQuickError('');
+    const idempotencyKey = quickKey.current ?? requestKey();
+    quickKey.current = idempotencyKey;
+    try {
+      const result = await createMeeting(accessCode, {
+        title: quickTitle.trim(),
+        host_user_id: user.id,
+        password_required: quickPasswordRequired,
+        recording_enabled: false,
+      }, idempotencyKey);
+      setHostToken(result.meeting_code, result.host_token);
+      if (result.password) setKnownPassword(result.meeting_code, result.password);
+      const displayName = user.display_name.trim() || user.username;
+      setLastDisplayName(displayName);
+      quickKey.current = null;
+      setQuickOpen(false);
+      navigate(`/m/${result.meeting_code}`, { state: { password: result.password, displayName } });
+    } catch (requestError) {
+      setQuickError(describeError(requestError));
+    } finally {
+      setQuickBusy(false);
+    }
   }
 
   async function handleCreate(event: React.FormEvent) {
@@ -193,7 +242,7 @@ export default function DashboardPage() {
   return (
     <div className="page-shell gap-4 p-4 sm:p-5">
       <PageHeader title="会议" description="创建会议，或进入尚未结束的会议。" icon={<Video aria-hidden="true" className="h-6 w-6" />} />
-      <Panel title={<span className="inline-flex items-center gap-2.5"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-confirm/10 text-link"><CalendarPlus aria-hidden="true" className="h-4 w-4" /></span>创建会议</span>} className="border-confirm/15 shadow-panel" bodyClassName="p-4 sm:px-5">
+      <Panel title={<span className="inline-flex items-center gap-2.5"><span className="flex h-8 w-8 items-center justify-center rounded-lg bg-confirm/10 text-link"><CalendarPlus aria-hidden="true" className="h-4 w-4" /></span>创建会议<Button variant="confirm" size="xs" className="ml-2" icon={<Zap aria-hidden="true" className="h-3.5 w-3.5" />} onClick={openQuickMeeting}>快速会议</Button></span>} className="border-confirm/15 shadow-panel" bodyClassName="p-4 sm:px-5">
         <form className="flex flex-col gap-4" onSubmit={handleCreate}>
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(340px,.55fr)]">
             <div className="flex flex-col gap-4">
@@ -345,6 +394,14 @@ export default function DashboardPage() {
           </>
         )}
       </Panel>
+      <Modal open={quickOpen} title="快速会议" onClose={() => { if (!quickBusy) setQuickOpen(false); }} footer={<><Button variant="subtle" disabled={quickBusy} onClick={() => setQuickOpen(false)}>取消</Button><Button variant="confirm" type="submit" form="quick-meeting-form" busy={quickBusy} icon={<Zap aria-hidden="true" className="h-4 w-4" />}>{quickBusy ? '正在进入会议…' : '进入会议'}</Button></>}>
+        <form id="quick-meeting-form" className="flex flex-col gap-5" onSubmit={createQuickMeeting}>
+          <Field label="会议名称"><input className={inputClass} value={quickTitle} maxLength={200} autoFocus disabled={quickBusy} onChange={(event) => setQuickTitle(event.target.value)} /></Field>
+          <MeetingSwitch label="需要密码" checked={quickPasswordRequired} onChange={() => setQuickPasswordRequired((current) => !current)} />
+          {quickBusy ? <p role="status" className="text-sm text-ink-dim">正在创建会议并建立安全连接，请稍候…</p> : null}
+          <ErrorText>{quickError}</ErrorText>
+        </form>
+      </Modal>
       <MeetingSettingsDialog meeting={editingMeeting} users={users} open={Boolean(editingMeeting)} onClose={() => setEditingMeeting(null)} onUpdated={() => { setEditingMeeting(null); void loadRecent(); }} onEnded={() => { setEditingMeeting(null); void loadRecent(); }} />
     </div>
   );

@@ -21,6 +21,7 @@ function settingsPayload(settings: SystemSettings) {
     allowed_file_extensions: settings.allowed_file_extensions,
     max_file_size_bytes: settings.max_file_size_bytes,
     allowed_email_domains: settings.allowed_email_domains,
+    empty_timeout_minutes: settings.empty_timeout_minutes,
     camera_width: settings.camera_width,
     camera_height: settings.camera_height,
     camera_framerate: settings.camera_framerate,

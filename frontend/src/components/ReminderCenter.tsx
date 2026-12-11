@@ -6,10 +6,12 @@ import type { MeetingReminder } from '../api/types';
 import { showMeetingNotification } from '../lib/desktop';
 import { formatDateTime } from '../lib/format';
 import { useAuth } from './AuthProvider';
+import { useI18n } from '../i18n/I18nProvider';
 import { Button } from './ui';
 
 export function ReminderCenter() {
   const { token, user } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [items, setItems] = useState<MeetingReminder[]>([]);
   const notified = useRef(new Set<string>());
@@ -33,7 +35,7 @@ export function ReminderCenter() {
         for (const item of page.items) {
           if (notified.current.has(item.id)) continue;
           notified.current.add(item.id);
-          void showMeetingNotification(`会议提醒：${item.title}`, `${formatDateTime(item.scheduled_start_at)} · 会议号 ${item.meeting_code}`).catch(() => undefined);
+          void showMeetingNotification(t('会议提醒：{title}', { title: item.title }), t('{time} · 会议号 {code}', { time: formatDateTime(item.scheduled_start_at), code: item.meeting_code })).catch(() => undefined);
         }
       } catch {
         return;

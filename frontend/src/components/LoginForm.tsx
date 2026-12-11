@@ -3,11 +3,13 @@ import { getCaptcha } from '../api/endpoints';
 import type { Captcha } from '../api/types';
 import { describeError } from '../lib/errors';
 import { useAuth } from './AuthProvider';
+import { useI18n } from '../i18n/I18nProvider';
 import { EmailLoginForm } from './EmailLoginForm';
 import { Button, ErrorText, Field, PasswordInput, inputClass } from './ui';
 
 export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => void; heading?: 'h1' | 'h2' }) {
   const { login } = useAuth();
+  const { t } = useI18n();
   const Heading = heading;
   const [method, setMethod] = useState<'account' | 'email'>('account');
   const [username, setUsername] = useState('');
@@ -40,11 +42,11 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!username.trim() || !password || !captchaAnswer.trim()) {
-      setError('请填写所有字段');
+      setError(t('请填写所有字段'));
       return;
     }
     if (!captcha) {
-      setError('验证码尚未加载，请刷新后重试');
+      setError(t('验证码尚未加载，请刷新后重试'));
       return;
     }
     setBusy(true);
@@ -61,7 +63,7 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
   }
 
   const methodTabs = (
-    <div className="mb-6 flex gap-6 border-b border-line/80" role="tablist" aria-label="登录方式">
+    <div className="mb-6 flex gap-6 border-b border-line/80" role="tablist" aria-label={t('登录方式')}>
       {(['account', 'email'] as const).map((item) => (
         <button
           key={item}
@@ -80,7 +82,7 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
             setMethod(next);
             document.getElementById(`login-method-${next}`)?.focus();
           }}
-        >{item === 'account' ? '账号登录' : '邮箱登录'}</button>
+        >{item === 'account' ? t('账号登录') : t('邮箱登录')}</button>
       ))}
     </div>
   );
@@ -90,8 +92,8 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
     <>{methodTabs}
     <div role="tabpanel" id="login-panel-account" aria-labelledby="login-method-account">
     <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
-      <Heading className="sr-only">登录</Heading>
-      <Field label="用户名">
+      <Heading className="sr-only">{t('登录')}</Heading>
+      <Field label={t('用户名')}>
         <input
           className={`${inputClass} h-12 bg-panel text-[15px]`}
           value={username}
@@ -99,7 +101,7 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
           autoCapitalize="none"
           spellCheck={false}
           maxLength={32}
-          placeholder="用户名"
+          placeholder={t('用户名')}
           disabled={busy}
           required
           aria-invalid={Boolean(error)}
@@ -109,13 +111,13 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
         />
       </Field>
       <div className="flex flex-col gap-2">
-        <Field label="密码">
+        <Field label={t('密码')}>
           <PasswordInput
             className="h-12 bg-panel text-[15px]"
             autoComplete="current-password"
             value={password}
             maxLength={128}
-            placeholder="密码"
+            placeholder={t('密码')}
             disabled={busy}
             required
             aria-invalid={Boolean(error)}
@@ -125,10 +127,10 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
             onChange={(event) => { setPassword(event.target.value); setError(''); }}
           />
         </Field>
-        {capsLock ? <p className="text-xs text-warn-ink">大写锁定已开启</p> : null}
+        {capsLock ? <p className="text-xs text-warn-ink">{t('大写锁定已开启')}</p> : null}
       </div>
       <div className="flex flex-col gap-2">
-        <label htmlFor={captchaId} className="text-sm font-medium leading-5 text-ink-dim">验证码</label>
+        <label htmlFor={captchaId} className="text-sm font-medium leading-5 text-ink-dim">{t('验证码')}</label>
         <div className="flex gap-2">
           <input
             id={captchaId}
@@ -138,7 +140,7 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
             autoCapitalize="characters"
             spellCheck={false}
             maxLength={5}
-            placeholder="5 位字符"
+            placeholder={t('5 位字符')}
             disabled={busy || captchaLoading}
             required
             aria-invalid={Boolean(error)}
@@ -147,19 +149,20 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
           />
           <button
             type="button"
+            tabIndex={-1}
             className="relative h-12 w-36 shrink-0 cursor-pointer overflow-hidden rounded-xl border border-line bg-panel-2 outline-none transition hover:border-focus focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-wait disabled:opacity-60"
             onClick={() => { setError(''); void refreshCaptcha(); }}
             disabled={captchaLoading || busy}
-            aria-label="点击刷新验证码"
-            title="点击刷新验证码"
+            aria-label={t('点击刷新验证码')}
+            title={t('点击刷新验证码')}
           >
-            {captcha ? <img className="h-full w-full" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(captcha.svg)}`} alt="验证码" /> : null}
+            {captcha ? <img className="h-full w-full" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(captcha.svg)}`} alt={t('验证码')} /> : null}
           </button>
         </div>
       </div>
       <div id={errorId}><ErrorText>{error}</ErrorText></div>
       <Button type="submit" variant="confirm" size="md" className="h-12 w-full" busy={busy} disabled={!captcha || captchaLoading}>
-        {busy ? '登录中…' : '登录'}
+        {busy ? t('登录中…') : t('登录')}
       </Button>
     </form>
     </div>

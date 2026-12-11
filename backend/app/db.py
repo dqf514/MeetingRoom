@@ -56,9 +56,15 @@ def apply_schema_updates() -> None:
             "reminder_minutes": "JSON DEFAULT '[15]'",
             "email_reminder": "BOOLEAN DEFAULT 1",
             "desktop_reminder": "BOOLEAN DEFAULT 1",
+            "empty_since": "DATETIME",
         },
         "system_settings": {
             "allowed_email_domains": "JSON DEFAULT '[\"hmvic.cn\"]'",
+            "brand_name": "VARCHAR(60) DEFAULT 'MeetingRoom'",
+            "brand_logo_data": "TEXT DEFAULT ''",
+            "brand_logo_mime": "VARCHAR(64) DEFAULT ''",
+            "brand_logo_updated_at": "DATETIME",
+            "empty_timeout_minutes": "INTEGER DEFAULT 15",
             "camera_width": "INTEGER DEFAULT 1280",
             "camera_height": "INTEGER DEFAULT 720",
             "camera_framerate": "INTEGER DEFAULT 24",
@@ -100,6 +106,7 @@ def apply_schema_updates() -> None:
         connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_meetings_owner_id ON meetings (owner_id)")
         connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_meetings_scheduled_start_at ON meetings (scheduled_start_at)")
         connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_meetings_series_id ON meetings (series_id)")
+        connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_meetings_empty_since ON meetings (empty_since)")
 
 
 def get_db():

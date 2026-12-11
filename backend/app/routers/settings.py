@@ -1,19 +1,75 @@
 import asyncio
+import base64
+import binascii
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from ..ai_service import test_ai_connection
+from ..config import ROOT_DIR
 from ..db import get_db
 from ..deps import Auth, admin_auth, default_tenant
 from ..mailer import send_email
 from ..errors import AppError
-from ..models import AIModel, SystemSetting
-from ..schemas import AITestOut, EmailTestRequest, MediaPolicyOut, SystemSettingOut, SystemSettingUpdate
+from ..models import AIModel, SystemSetting, utcnow
+from ..schemas import AITestOut, BrandLogoUpload, BrandingOut, BrandingUpdate, EmailTestRequest, MediaPolicyOut, SystemSettingOut, SystemSettingUpdate
 from ..security import encrypt
 from ..settings_service import get_system_settings
 
 router = APIRouter(prefix="/settings", tags=["settings"])
+
+
+def branding_out(settings: SystemSetting) -> BrandingOut:
+    version = int(settings.brand_logo_updated_at.timestamp()) if settings.brand_logo_updated_at else 0
+    return BrandingOut(name=settings.brand_name, logo_url=f"/api/v1/settings/branding/logo?v={version}", version=version)
+
+
+@router.get("/branding", response_model=BrandingOut)
+async def read_branding(db: Session = Depends(get_db)):
+    return branding_out(get_system_settings(db, default_tenant(db).id))
+
+
+@router.put("/branding", response_model=BrandingOut)
+async def update_branding(payload: BrandingUpdate, auth: Auth = Depends(admin_auth), db: Session = Depends(get_db)):
+    settings = get_system_settings(db, auth.tenant_id)
+    settings.brand_name = payload.name.strip()
+    db.commit()
+    return branding_out(settings)
+
+
+@router.post("/branding/logo", response_model=BrandingOut)
+async def upload_branding_logo(payload: BrandLogoUpload, auth: Auth = Depends(admin_auth), db: Session = Depends(get_db)):
+    try:
+        content = base64.b64decode(payload.content_base64, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise AppError("invalid_logo", "Logo 文件编码无效", 422) from exc
+    if not content or len(content) > 2 * 1024 * 1024:
+        raise AppError("invalid_logo_size", "Logo 文件不能超过 2 MB", 422)
+    valid = (
+        payload.mime_type == "image/png" and content.startswith(b"\x89PNG\r\n\x1a\n")
+        or payload.mime_type == "image/jpeg" and content.startswith(b"\xff\xd8\xff")
+        or payload.mime_type == "image/webp" and len(content) >= 12 and content.startswith(b"RIFF") and content[8:12] == b"WEBP"
+    )
+    if not valid:
+        raise AppError("invalid_logo_type", "Logo 仅支持 PNG、JPEG 或 WebP 图片", 422)
+    settings = get_system_settings(db, auth.tenant_id)
+    settings.brand_logo_data = payload.content_base64
+    settings.brand_logo_mime = payload.mime_type
+    settings.brand_logo_updated_at = utcnow()
+    db.commit()
+    return branding_out(settings)
+
+
+@router.get("/branding/logo")
+async def read_branding_logo(db: Session = Depends(get_db)):
+    settings = get_system_settings(db, default_tenant(db).id)
+    if settings.brand_logo_data:
+        return Response(content=base64.b64decode(settings.brand_logo_data), media_type=settings.brand_logo_mime, headers={"Cache-Control": "no-cache"})
+    fallback = ROOT_DIR / "frontend" / "dist" / "favicon.png"
+    if not fallback.is_file():
+        raise AppError("logo_not_found", "默认 Logo 不存在", 404)
+    return FileResponse(fallback, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
 def settings_out(settings: SystemSetting) -> SystemSettingOut:
@@ -35,6 +91,7 @@ def settings_out(settings: SystemSetting) -> SystemSettingOut:
         smtp_username=settings.smtp_username,
         smtp_from_name=settings.smtp_from_name,
         smtp_configured=bool(settings.smtp_host and settings.smtp_username and settings.smtp_password_enc),
+        empty_timeout_minutes=settings.empty_timeout_minutes,
         ai_provider=settings.ai_provider,
         ai_base_url=settings.ai_base_url,
         api_key_configured=bool(settings.ai_api_key_enc),
@@ -76,6 +133,7 @@ async def update_settings(payload: SystemSettingUpdate, auth: Auth = Depends(adm
     settings.allowed_file_extensions = extensions
     settings.max_file_size_bytes = payload.max_file_size_bytes
     settings.allowed_email_domains = domains
+    settings.empty_timeout_minutes = payload.empty_timeout_minutes
     settings.camera_width = payload.camera_width
     settings.camera_height = payload.camera_height
     settings.camera_framerate = payload.camera_framerate

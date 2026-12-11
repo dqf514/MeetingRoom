@@ -1,6 +1,5 @@
 import {
   Brush,
-  CalendarDays,
   Link2,
   Maximize2,
   Minimize2,
@@ -36,6 +35,9 @@ import { apiRequest } from '../api/client';
 import type { JoinResponse, Meeting } from '../api/types';
 import { Badge, Button, ConfirmDialog, CopyButton, CopyField, ErrorText, Field, Modal, inputClass } from '../components/ui';
 import { useAuth } from '../components/AuthProvider';
+import { useBrand } from '../components/BrandProvider';
+import { useI18n } from '../i18n/I18nProvider';
+import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { describeError } from '../lib/errors';
 import { closeDesktopAnnotations, getMeetingWebOrigin, isDesktop, openDesktopAnnotations } from '../lib/desktop';
 import { formatDuration } from '../lib/format';
@@ -164,14 +166,33 @@ function NetworkSignal() {
 }
 
 function MeetingClock() {
+  const { language } = useI18n();
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
-  const date = now.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' });
-  const time = now.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  return <time dateTime={now.toISOString()} aria-label={`当前时间 ${date} ${time}`} className="flex items-center gap-2 whitespace-nowrap text-xs text-ink-dim"><CalendarDays aria-hidden="true" className="h-4 w-4 text-ink-faint" /><span>{date}</span><span className="font-mono text-sm font-medium tabular-nums text-ink">{time}</span></time>;
+  const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+  const date = language === 'zh'
+    ? `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日星期${weekdays[now.getDay()]}`
+    : now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', weekday: 'short' });
+  const time = now.toLocaleTimeString(language === 'zh' ? 'zh-CN' : 'en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return <time dateTime={now.toISOString()} aria-label={`当前时间 ${date} ${time}`} className="flex items-center gap-2 whitespace-nowrap text-sm font-medium tabular-nums text-ink"><span>{date}</span><span>{time}</span></time>;
+}
+
+function MeetingDuration({ startedAt }: { startedAt: string | null }) {
+  const { t } = useI18n();
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const update = () => setSeconds(startedAt ? Math.max(0, Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000)) : 0);
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds % 3600 / 60);
+  const remaining = seconds % 60;
+  return <span aria-label={t('会议持续时间 {hours} 小时 {minutes} 分钟 {seconds} 秒', { hours, minutes, seconds: remaining })} className="font-mono text-xs tabular-nums text-ink-faint">{String(hours).padStart(2, '0')}:{String(minutes).padStart(2, '0')}:{String(remaining).padStart(2, '0')}</span>;
 }
 
 function RecordingNotice({ active }: { active: boolean }) {
@@ -688,6 +709,8 @@ function ControlBar({
 /* ------------------------------------------------------------------- view */
 
 export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnded, initialAudio, initialVideo }: Props) {
+  const { t } = useI18n();
+  const brand = useBrand();
   const mediaPolicy = useMeetingMediaPolicy();
   const roomOptions = useMemo(() => getMeetingRoomOptions(mediaPolicy), [mediaPolicy]);
   const mediaAccessIssue = getMediaAccessIssue();
@@ -717,14 +740,14 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
   ].filter(Boolean).join('，');
   const invitationPassword = join.meeting_password || getKnownPassword(code);
   const invitationUrl = meeting?.join_url ?? `${getMeetingWebOrigin()}/m/${code}`;
-  const invitationPasswordText = meeting?.password_required ? invitationPassword || '请在会议设置中查看或重置' : '无需密码';
+  const invitationPasswordText = meeting?.password_required ? invitationPassword || t('请在会议设置中查看或重置') : t('无需密码');
   const invitationText = [
-    '您好，邀请您参加 MeetingRoom 视频会议。',
-    `会议主题：${meeting?.title || `会议 ${code}`}`,
-    ...(meeting?.description.trim() ? [`会议说明：${meeting.description}`] : []),
-    `会议号：${code}`,
-    `会议密码：${invitationPasswordText}`,
-    `快速加入：${invitationUrl}`,
+    t('您好，邀请您参加 {brand} 视频会议。', { brand: brand.name }),
+    t('会议主题：{title}', { title: meeting?.title || t('会议 {code}', { code }) }),
+    ...(meeting?.description.trim() ? [t('会议说明：{description}', { description: meeting.description })] : []),
+    t('会议号：{code}', { code }),
+    t('会议密码：{password}', { password: invitationPasswordText }),
+    t('快速加入：{url}', { url: invitationUrl }),
   ].join('\n');
 
   useEffect(() => {
@@ -826,16 +849,17 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
       <header className="relative z-10 flex min-h-16 shrink-0 items-center gap-3 border-b border-line/80 bg-panel px-3 py-2 shadow-sm sm:px-4">
         <div className="min-w-0">
           <h1 className="truncate text-[15px] font-bold tracking-[-0.01em] text-ink">{meeting?.title || `会议 ${code}`}</h1>
-          <p className="mt-0.5 font-mono text-xs tracking-wider text-ink-faint">{code}</p>
+          <div className="mt-0.5 flex items-center gap-2"><span className="font-mono text-xs tracking-wider text-ink-faint">{code}</span><MeetingDuration startedAt={meeting?.started_at ?? null} /></div>
         </div>
         <NetworkSignal />
         <div className="pointer-events-none absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 xl:block"><MeetingClock /></div>
         {meeting?.locked ? <Badge tone="warn">已锁定</Badge> : null}
         {meeting?.recording_active ? <Badge tone="danger"><Circle aria-hidden="true" className="h-2 w-2 fill-current" />正在录制</Badge> : null}
-        <div className="ml-auto flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-line bg-panel-2/50 p-1" role="group" aria-label="会议视图">
-          {VIEW_OPTIONS.map((option) => <button key={option.value} type="button" aria-pressed={viewLayout === option.value} className={`min-h-8 shrink-0 cursor-pointer rounded-lg border px-2.5 text-xs font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-focus ${viewLayout === option.value ? 'border-confirm bg-panel text-link shadow-sm' : 'border-transparent text-ink-dim hover:bg-panel hover:text-ink'}`} onClick={() => { setViewLayout(option.value); window.localStorage.setItem('meeting_view_layout', option.value); }}>{option.label}</button>)}
-        </div>
+        <select className="ml-auto h-9 shrink-0 rounded-xl border border-line bg-panel-2/50 px-2.5 text-xs font-medium text-ink-dim outline-none transition focus:border-focus focus:ring-2 focus:ring-focus/20" aria-label={t('会议视图')} value={viewLayout} onChange={(event) => { const value = event.target.value as ViewLayout; setViewLayout(value); window.localStorage.setItem('meeting_view_layout', value); }}>
+          {VIEW_OPTIONS.map((option) => <option key={option.value} value={option.value}>{t(option.label)}</option>)}
+        </select>
         <div className="ml-2 hidden items-center gap-2 sm:flex">
+          <LanguageSwitcher compact />
           {!isDesktop() ? <Button variant="ghost" size="sm" icon={fullscreen ? <Minimize2 aria-hidden="true" className="h-4 w-4" /> : <Maximize2 aria-hidden="true" className="h-4 w-4" />} onClick={() => void toggleFullscreen()} title={fullscreen ? '退出全屏（Esc）' : '全屏显示（Esc 退出）'}>{fullscreen ? '退出全屏' : '全屏'}</Button> : null}
           {meeting ? <Button variant="subtle" size="sm" icon={<Link2 aria-hidden="true" className="h-4 w-4" />} onClick={() => setInviteOpen(true)}>邀请</Button> : null}
         </div>

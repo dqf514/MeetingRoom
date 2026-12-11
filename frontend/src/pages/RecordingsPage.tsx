@@ -25,6 +25,7 @@ import { describeError } from '../lib/errors';
 import { formatBytes, formatDateTime, formatDuration, isMeetingCode } from '../lib/format';
 import { recordingStatusMeta } from '../lib/status';
 import { getDefaultHostToken, resolveHostToken, setDefaultHostToken } from '../lib/storage';
+import { useI18n } from '../i18n/I18nProvider';
 
 const PAGE_SIZE = 20;
 const STATUS_OPTIONS = [
@@ -39,6 +40,7 @@ const STATUS_OPTIONS = [
 export default function RecordingsPage() {
   usePageTitle('录制管理');
   const { token: accessCode } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
   const successMessage = (location.state as { message?: string } | null)?.message ?? '';
@@ -178,7 +180,7 @@ export default function RecordingsPage() {
 
       <Panel
         title="录制列表"
-        description={loading ? '正在更新…' : `本页 ${items.length} 条 · 第 ${stack.length + 1} 页`}
+        description={loading ? t('正在更新…') : t('本页 {count} 条 · 第 {page} 页', { count: items.length, page: stack.length + 1 })}
         actions={<Button variant="ghost" size="xs" icon={<RefreshCw aria-hidden="true" className="h-4 w-4" />} busy={loading} onClick={() => void load(cursor)}>刷新</Button>}
         bodyClassName="p-0"
       >
@@ -223,7 +225,7 @@ export default function RecordingsPage() {
           </>
         )}
         <div className="flex items-center justify-between border-t border-line/70 px-4 py-3 sm:px-5">
-          <span className="text-xs text-ink-faint">第 {stack.length + 1} 页{nextCursor ? ' · 还有更多' : ''}</span>
+          <span className="text-xs text-ink-faint">{t('第 {page} 页', { page: stack.length + 1 })}{nextCursor ? t(' · 还有更多') : ''}</span>
           <div className="flex gap-2"><Button variant="subtle" size="xs" disabled={stack.length === 0 || loading} onClick={goPrevious}>上一页</Button><Button variant="subtle" size="xs" disabled={!nextCursor || loading} onClick={goNext}>下一页</Button></div>
         </div>
       </Panel>

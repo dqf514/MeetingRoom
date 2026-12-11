@@ -1,5 +1,6 @@
 import { Check, CircleAlert, Copy, Eye, EyeOff, Loader2, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
+import { useI18n } from '../i18n/I18nProvider';
 
 export const panelClass = 'rounded-2xl border border-line/90 bg-panel shadow-sm';
 export const inputClass =
@@ -102,15 +103,17 @@ export function Field({
 }
 
 export function PasswordInput({ className = '', ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const { t } = useI18n();
   const [visible, setVisible] = useState(false);
   return (
     <span className="relative block">
       <input {...props} type={visible ? 'text' : 'password'} className={`${inputClass} pr-12 ${className}`} />
       <button
         type="button"
-        aria-label={visible ? '隐藏内容' : '显示内容'}
+        tabIndex={-1}
+        aria-label={visible ? t('隐藏内容') : t('显示内容')}
         aria-pressed={visible}
-        title={visible ? '隐藏内容' : '显示内容'}
+        title={visible ? t('隐藏内容') : t('显示内容')}
         className="absolute right-1 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-ink-dim outline-none transition hover:bg-panel-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
         onClick={() => setVisible((current) => !current)}
       >
@@ -189,18 +192,19 @@ export function CopyButton({
   variant?: ButtonVariant;
   size?: ButtonSize;
 }) {
+  const { t } = useI18n();
   const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
   const timer = useRef<number | undefined>(undefined);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const text = state === 'done' ? '已复制' : state === 'failed' ? '复制失败' : (label ?? '复制');
+  const text = state === 'done' ? t('已复制') : state === 'failed' ? t('复制失败') : (label ?? t('复制'));
   return (
     <Button
       variant={variant}
       size={size}
       className={className}
-      title={`复制：${value}`}
+      title={`${t('复制')}：${value}`}
       icon={state === 'done' ? <Check aria-hidden="true" className="h-4 w-4" /> : <Copy aria-hidden="true" className="h-4 w-4" />}
       onClick={async () => {
         const ok = await copyToClipboard(value);
@@ -258,6 +262,7 @@ export function Modal({
   width?: string;
   bodyClassName?: string;
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -330,7 +335,7 @@ export function Modal({
             type="button"
             onClick={onClose}
             className="ml-auto inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl text-ink-dim outline-none transition hover:bg-panel-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
-            aria-label="关闭弹窗"
+            aria-label={t('关闭弹窗')}
           >
             <X aria-hidden="true" className="h-5 w-5" />
           </button>
@@ -346,8 +351,8 @@ export function ConfirmDialog({
   open,
   title,
   message,
-  confirmText = '确认',
-  cancelText = '取消',
+  confirmText,
+  cancelText,
   variant = 'confirm',
   busy = false,
   onConfirm,
@@ -363,6 +368,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <Modal
       open={open}
@@ -370,8 +376,8 @@ export function ConfirmDialog({
       onClose={() => { if (!busy) onCancel(); }}
       footer={
         <>
-          <Button variant="subtle" onClick={onCancel} disabled={busy}>{cancelText}</Button>
-          <Button variant={variant} onClick={onConfirm} busy={busy} data-autofocus>{confirmText}</Button>
+          <Button variant="subtle" onClick={onCancel} disabled={busy}>{cancelText ?? t('取消')}</Button>
+          <Button variant={variant} onClick={onConfirm} busy={busy} data-autofocus>{confirmText ?? t('确认')}</Button>
         </>
       }
     >
@@ -394,11 +400,12 @@ export function EmptyHint({ children }: { children: ReactNode }) {
   return <div className="px-4 py-8 text-center text-sm text-ink-dim">{children}</div>;
 }
 
-export function Loading({ label = '加载中…' }: { label?: string }) {
+export function Loading({ label }: { label?: string }) {
+  const { t } = useI18n();
   return (
     <div role="status" className="flex items-center justify-center gap-2 px-4 py-8 text-sm text-ink-dim">
       <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
-      {label}
+      {label ?? t('加载中…')}
     </div>
   );
 }

@@ -282,6 +282,7 @@ class SystemSettingOut(MediaPolicyOut):
     smtp_username: str
     smtp_from_name: str
     smtp_configured: bool
+    empty_timeout_minutes: int = Field(default=15, ge=1, le=1440)
 
 
 class SystemSettingUpdate(MediaPolicyOut):
@@ -302,6 +303,22 @@ class SystemSettingUpdate(MediaPolicyOut):
     smtp_username: str = Field(default="", max_length=320)
     smtp_password: str | None = Field(default=None, max_length=512)
     smtp_from_name: str = Field(default="MeetingRoom", min_length=1, max_length=128)
+    empty_timeout_minutes: int = Field(default=15, ge=1, le=1440)
+
+
+class BrandingOut(BaseModel):
+    name: str
+    logo_url: str
+    version: int
+
+
+class BrandingUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class BrandLogoUpload(BaseModel):
+    mime_type: Literal["image/png", "image/jpeg", "image/webp"]
+    content_base64: str = Field(min_length=4)
 
 
 class EmailTestRequest(BaseModel):

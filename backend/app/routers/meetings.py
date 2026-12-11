@@ -422,6 +422,7 @@ async def join_meeting(
     if start_automatic_recording:
         meeting.recording_auto_started = True
 
+    meeting.empty_since = None
     db.add(
         ParticipantSession(
             tenant_id=tenant.id,

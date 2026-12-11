@@ -6,6 +6,7 @@ import { Button, ErrorText } from '../components/ui';
 import { describeError } from '../lib/errors';
 import { formatBytes } from '../lib/format';
 import { inputClass as formInputClass } from '../components/ui';
+import { useI18n } from '../i18n/I18nProvider';
 
 const EMOJIS = ['😀', '😂', '😊', '😍', '👍', '👏', '🙏', '🎉', '🔥', '❤️', '👌', '🤝', '💡', '✅', '❓', '😢'];
 
@@ -18,11 +19,12 @@ function RichText({ content }: { content: string }) {
   return <span className="whitespace-pre-wrap break-words">{nodes}</span>;
 }
 
-function timeLabel(value: string): string {
-  return new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+function timeLabel(value: string, language: 'zh' | 'en'): string {
+  return new Date(value).toLocaleTimeString(language === 'zh' ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' });
 }
 
 export function ChatPanel({ code, join, onClose }: { code: string; join: JoinResponse; onClose: () => void }) {
+  const { t, language } = useI18n();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [content, setContent] = useState('');
   const [error, setError] = useState('');
@@ -114,7 +116,7 @@ export function ChatPanel({ code, join, onClose }: { code: string; join: JoinRes
     <aside aria-label="会议聊天" className="absolute inset-y-0 right-0 z-20 flex w-[min(24rem,92vw)] shrink-0 flex-col border-l border-line bg-panel shadow-2xl md:static md:w-80 md:shadow-none">
       <header className="flex h-16 items-center gap-2 border-b border-line/80 bg-panel-2/45 px-4">
         <span className="text-sm font-semibold text-ink">会议聊天</span>
-        <span className="text-xs text-ink-faint">{messages.length} 条</span>
+        <span className="text-xs text-ink-faint">{t('{count} 条消息', { count: messages.length })}</span>
         <button type="button" aria-label="关闭聊天" className="ml-auto rounded-lg p-2 text-ink-dim hover:bg-panel hover:text-ink" onClick={onClose}><X aria-hidden="true" className="h-4 w-4" /></button>
       </header>
       <div role="log" aria-live="polite" aria-relevant="additions" className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -125,7 +127,7 @@ export function ChatPanel({ code, join, onClose }: { code: string; join: JoinRes
             const own = message.author_identity === join.participant.identity;
             return (
               <article key={message.id} className={`flex flex-col ${own ? 'items-end' : 'items-start'}`}>
-                <div className="mb-1 flex items-center gap-2 text-[11px] text-ink-faint"><span>{own ? '你' : message.author_name}</span><time dateTime={message.created_at}>{timeLabel(message.created_at)}</time></div>
+                <div className="mb-1 flex items-center gap-2 text-[11px] text-ink-faint"><span>{own ? t('你') : message.author_name}</span><time dateTime={message.created_at}>{timeLabel(message.created_at, language)}</time></div>
                 <div className={`max-w-[90%] rounded-2xl px-3 py-2 text-sm leading-6 shadow-sm ${own ? 'rounded-br-md bg-confirm text-white shadow-confirm/15' : 'rounded-bl-md border border-line/60 bg-panel-2 text-ink'}`}>
                   {message.kind === 'file' && message.download_url ? (
                     <div className="flex min-w-0 flex-col gap-2">
