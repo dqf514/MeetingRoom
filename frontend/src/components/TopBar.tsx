@@ -45,13 +45,14 @@ export function TopBar() {
 
   if (pathname.startsWith('/m/') || !user) return null;
   const accountName = user.display_name.trim() || user.username;
+  const navigation = NAV.filter((item) => item.to !== '/guide' || user.role === 'admin');
 
   return (
     <>
       <header className="z-30 flex h-16 shrink-0 items-center gap-2 border-b border-line/80 bg-panel px-4 shadow-sm sm:gap-6 sm:px-6">
         <Link to="/console" className="flex min-h-11 shrink-0 items-center gap-2.5 text-[17px] font-bold tracking-[-0.02em] text-ink" aria-label={`${brand.name} ${t('控制台')}`}><BrandMark className="h-9 w-9 shadow-sm" />{brand.name}</Link>
         <nav className="hidden items-center gap-1 md:flex" aria-label={t('主导航')}>
-          {NAV.map((item) => (
+          {navigation.map((item) => (
             <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `inline-flex min-h-11 items-center rounded-xl px-3.5 text-sm font-medium transition-colors ${isActive ? 'bg-confirm/10 font-semibold text-link shadow-sm' : 'text-ink-dim hover:bg-panel-2/60 hover:text-ink'}`}>{t(item.label)}</NavLink>
           ))}
         </nav>
@@ -81,8 +82,8 @@ export function TopBar() {
           ) : null}
         </div>
       </header>
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 border-t border-line bg-panel/95 px-3 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden" aria-label={t('移动端主导航')}>
-        {NAV.map((item) => <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `flex min-h-14 items-center justify-center text-sm font-medium ${isActive ? 'bg-confirm/10 font-semibold text-link' : 'text-ink-dim'}`}>{t(item.label)}</NavLink>)}
+      <nav className={`fixed inset-x-0 bottom-0 z-40 grid border-t border-line bg-panel/95 px-3 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden ${navigation.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`} aria-label={t('移动端主导航')}>
+        {navigation.map((item) => <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `flex min-h-14 items-center justify-center text-sm font-medium ${isActive ? 'bg-confirm/10 font-semibold text-link' : 'text-ink-dim'}`}>{t(item.label)}</NavLink>)}
       </nav>
       <AuthDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
