@@ -228,7 +228,18 @@ class RecordingListOut(BaseModel):
     next_cursor: str | None = None
 
 
-class SystemSettingOut(BaseModel):
+class MediaPolicyOut(BaseModel):
+    camera_width: int = Field(default=1280, ge=640, le=1920)
+    camera_height: int = Field(default=720, ge=360, le=1080)
+    camera_framerate: int = Field(default=24, ge=10, le=60)
+    camera_bitrate: int = Field(default=1_100_000, ge=100_000, le=8_000_000)
+    screen_width: int = Field(default=1920, ge=640, le=2560)
+    screen_height: int = Field(default=1080, ge=360, le=1440)
+    screen_framerate: int = Field(default=30, ge=10, le=60)
+    screen_bitrate: int = Field(default=4_000_000, ge=500_000, le=12_000_000)
+
+
+class SystemSettingOut(MediaPolicyOut):
     allowed_file_extensions: list[str]
     max_file_size_bytes: int
     ai_provider: str
@@ -239,9 +250,15 @@ class SystemSettingOut(BaseModel):
     ai_enabled: bool
     transcription_enabled: bool
     summary_enabled: bool
+    smtp_host: str
+    smtp_port: int
+    smtp_security: Literal["SSL", "STARTTLS", "None"]
+    smtp_username: str
+    smtp_from_name: str
+    smtp_configured: bool
 
 
-class SystemSettingUpdate(BaseModel):
+class SystemSettingUpdate(MediaPolicyOut):
     allowed_file_extensions: list[str] = Field(min_length=1, max_length=30)
     max_file_size_bytes: int = Field(ge=1024, le=200 * 1024 * 1024)
     ai_provider: str = Field(default="openai", max_length=32)
@@ -252,6 +269,16 @@ class SystemSettingUpdate(BaseModel):
     ai_enabled: bool = False
     transcription_enabled: bool = True
     summary_enabled: bool = True
+    smtp_host: str = Field(default="smtp.exmail.qq.com", min_length=1, max_length=255)
+    smtp_port: int = Field(default=465, ge=1, le=65535)
+    smtp_security: Literal["SSL", "STARTTLS", "None"] = "SSL"
+    smtp_username: str = Field(default="", max_length=320)
+    smtp_password: str | None = Field(default=None, max_length=512)
+    smtp_from_name: str = Field(default="MeetingRoom", min_length=1, max_length=128)
+
+
+class EmailTestRequest(BaseModel):
+    recipient: str = Field(min_length=3, max_length=320)
 
 
 class AITestOut(BaseModel):

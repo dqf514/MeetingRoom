@@ -2,6 +2,8 @@ import { Video } from 'lucide-react';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../components/AuthProvider';
 import { JoinForm } from '../components/JoinForm';
+import { DesktopServerSettings } from '../components/DesktopServerSettings';
+import { DesktopDownloadLink } from '../components/DesktopDownloadLink';
 import { LoginForm } from '../components/LoginForm';
 import { usePageTitle } from '../components/PageTitle';
 import { Loading } from '../components/ui';
@@ -24,7 +26,9 @@ export default function HomePage() {
 
   return (
     <div className="flex min-h-full items-center justify-center px-4 py-8 sm:px-6">
-      <div className="w-full max-w-[440px]">
+      <DesktopDownloadLink className="fixed right-5 top-5 z-20" />
+      <div className="relative w-full max-w-[440px]">
+        <DesktopServerSettings />
         <div className="flex items-center justify-center gap-3 text-center">
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-confirm text-white shadow-lg shadow-confirm/20"><Video aria-hidden="true" className="h-6 w-6" /></span>
           <span className="text-[28px] font-bold tracking-[-0.03em] text-ink">MeetingRoom</span>

@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     tenant_name: str = "公司内部"
 
     web_base_url: str = "http://localhost:5173"
-    cors_origins: str = "http://localhost:5173"
+    cors_origins: str = "http://localhost:5173,http://tauri.localhost,https://tauri.localhost,tauri://localhost"
     trusted_proxies: str = "127.0.0.1,::1"
 
     livekit_url: str = "http://127.0.0.1:7880"
@@ -56,7 +56,9 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        configured = [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        desktop = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]
+        return list(dict.fromkeys([*configured, *desktop]))
 
     @property
     def trusted_proxy_list(self) -> list[str]:

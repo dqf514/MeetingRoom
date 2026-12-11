@@ -1,4 +1,5 @@
 import {
+  Brush,
   Link2,
   Mic,
   MicOff,
@@ -33,9 +34,10 @@ import type { JoinResponse, Meeting } from '../api/types';
 import { Badge, Button, ConfirmDialog, CopyButton, CopyField, ErrorText, Field, Modal, inputClass } from '../components/ui';
 import { useAuth } from '../components/AuthProvider';
 import { describeError } from '../lib/errors';
+import { closeDesktopAnnotations, getMeetingWebOrigin, isDesktop, openDesktopAnnotations } from '../lib/desktop';
 import { formatDuration } from '../lib/format';
 import { clearHostToken, getKnownPassword, resolveHostToken } from '../lib/storage';
-import { getMediaAccessIssue, getMeetingAudioCaptureOptions, MEETING_CONNECT_OPTIONS, MEETING_ROOM_OPTIONS, SCREEN_SHARE_CAPTURE_OPTIONS, SCREEN_SHARE_PUBLISH_OPTIONS } from './mediaPolicy';
+import { getMediaAccessIssue, getMeetingAudioCaptureOptions, getMeetingRoomOptions, getScreenShareCaptureOptions, getScreenSharePublishOptions, MEETING_CONNECT_OPTIONS, useMeetingMediaPolicy } from './mediaPolicy';
 import { MediaSettingsDialog } from './MediaSettingsDialog';
 import { HostTransferButton, HostTransferListener, MicrophoneInvitationListener, MicrophoneInviteButton, transferHostToParticipant } from './mediaPermissions';
 import { ChatPanel } from './ChatPanel';
@@ -299,6 +301,7 @@ function ControlBar({
   onToggleCollaboration: () => void;
 }) {
   const room = useRoomContext();
+  const mediaPolicy = useMeetingMediaPolicy();
   const mediaAccessIssue = getMediaAccessIssue();
   const { token: accessCode, user } = useAuth();
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled, isScreenShareEnabled } =
@@ -327,6 +330,23 @@ function ControlBar({
   const { quality } = useConnectionQualityIndicator({ participant: localParticipant });
 
   useEffect(() => {
+    if (!isDesktop()) return;
+    const action = isScreenShareEnabled ? openDesktopAnnotations : closeDesktopAnnotations;
+    void action().catch((requestError) => setError(describeError(requestError)));
+  }, [isScreenShareEnabled]);
+
+  useEffect(() => () => { void closeDesktopAnnotations(); }, []);
+
+  useEffect(() => {
+    if (!error && !recording.error) return;
+    const timer = window.setTimeout(() => {
+      setError('');
+      recording.clearError();
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [error, recording.error]);
+
+  useEffect(() => {
     const videoTrack = localParticipant?.getTrackPublication(Track.Source.Camera)?.videoTrack;
     if (!videoTrack) return;
     const weak = quality === ConnectionQuality.Poor || quality === ConnectionQuality.Lost;
@@ -351,11 +371,15 @@ function ControlBar({
 
   const toggleScreen = useCallback(async () => {
     try {
-      await localParticipant?.setScreenShareEnabled(!isScreenShareEnabled, SCREEN_SHARE_CAPTURE_OPTIONS, SCREEN_SHARE_PUBLISH_OPTIONS);
+      await localParticipant?.setScreenShareEnabled(!isScreenShareEnabled, getScreenShareCaptureOptions(mediaPolicy), getScreenSharePublishOptions(mediaPolicy));
     } catch (err) {
+      if (err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
+        setError('');
+        return;
+      }
       setError(describeError(err));
     }
-  }, [localParticipant, isScreenShareEnabled]);
+  }, [localParticipant, isScreenShareEnabled, mediaPolicy]);
 
   const handleEnd = useCallback(async () => {
     if (!hostToken && !accessCode) {
@@ -465,6 +489,12 @@ function ControlBar({
             disabled={Boolean(mediaAccessIssue) || !meeting?.screen_share_enabled}
             title={mediaAccessIssue || (meeting?.screen_share_enabled ? '共享当前屏幕或窗口' : '主持人已关闭屏幕共享')}
           />
+          {isDesktop() && isScreenShareEnabled ? <MeetingControlButton
+            label="桌面标注"
+            icon={<Brush aria-hidden="true" className="h-4.5 w-4.5" />}
+            onClick={() => { void openDesktopAnnotations().catch((requestError) => setError(describeError(requestError))); }}
+            title="在共享的屏幕或窗口上方打开原生标注工具"
+          /> : null}
           {isHost ? <MeetingControlButton
             label={live ? '停止录制' : '录制'}
             icon={<Circle aria-hidden="true" className={`h-4 w-4 ${live ? 'fill-current' : ''}`} />}
@@ -572,6 +602,8 @@ function ControlBar({
 /* ------------------------------------------------------------------- view */
 
 export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnded, initialAudio, initialVideo }: Props) {
+  const mediaPolicy = useMeetingMediaPolicy();
+  const roomOptions = useMemo(() => getMeetingRoomOptions(mediaPolicy), [mediaPolicy]);
   const mediaAccessIssue = getMediaAccessIssue();
   const [showPanel, setShowPanel] = useState(false);
   const [showChat, setShowChat] = useState(false);
@@ -596,7 +628,7 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
     collaborationUnread ? `${collaborationUnread} 项未读投票或签到` : '',
   ].filter(Boolean).join('，');
   const invitationPassword = getKnownPassword(code);
-  const invitationUrl = meeting?.join_url ?? `${window.location.origin}/m/${code}`;
+  const invitationUrl = meeting?.join_url ?? `${getMeetingWebOrigin()}/m/${code}`;
   const invitationPasswordText = meeting?.password_required ? invitationPassword || '请在会议设置中查看或重置' : '无需密码';
   const invitationText = [
     '您好，邀请您参加 MeetingRoom 视频会议。',
@@ -666,7 +698,7 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
       connect
       audio={!mediaAccessIssue && join.participant.role === 'host' && initialAudio}
       video={!mediaAccessIssue && join.participant.role === 'host' && initialVideo}
-      options={MEETING_ROOM_OPTIONS}
+      options={roomOptions}
       connectOptions={MEETING_CONNECT_OPTIONS}
       onDisconnected={() => void handleDisconnected()}
       className="flex h-full min-h-0 flex-col bg-bg"

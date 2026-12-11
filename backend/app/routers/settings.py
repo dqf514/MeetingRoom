@@ -5,10 +5,11 @@ from sqlalchemy.orm import Session
 
 from ..ai_service import test_ai_connection
 from ..db import get_db
-from ..deps import Auth, admin_auth
+from ..deps import Auth, admin_auth, default_tenant
+from ..mailer import send_email
 from ..errors import AppError
 from ..models import SystemSetting
-from ..schemas import AITestOut, SystemSettingOut, SystemSettingUpdate
+from ..schemas import AITestOut, EmailTestRequest, MediaPolicyOut, SystemSettingOut, SystemSettingUpdate
 from ..security import encrypt
 from ..settings_service import get_system_settings
 
@@ -19,6 +20,20 @@ def settings_out(settings: SystemSetting) -> SystemSettingOut:
     return SystemSettingOut(
         allowed_file_extensions=settings.allowed_file_extensions,
         max_file_size_bytes=settings.max_file_size_bytes,
+        camera_width=settings.camera_width,
+        camera_height=settings.camera_height,
+        camera_framerate=settings.camera_framerate,
+        camera_bitrate=settings.camera_bitrate,
+        screen_width=settings.screen_width,
+        screen_height=settings.screen_height,
+        screen_framerate=settings.screen_framerate,
+        screen_bitrate=settings.screen_bitrate,
+        smtp_host=settings.smtp_host,
+        smtp_port=settings.smtp_port,
+        smtp_security=settings.smtp_security,
+        smtp_username=settings.smtp_username,
+        smtp_from_name=settings.smtp_from_name,
+        smtp_configured=bool(settings.smtp_host and settings.smtp_username and settings.smtp_password_enc),
         ai_provider=settings.ai_provider,
         ai_base_url=settings.ai_base_url,
         api_key_configured=bool(settings.ai_api_key_enc),
@@ -28,6 +43,11 @@ def settings_out(settings: SystemSetting) -> SystemSettingOut:
         transcription_enabled=settings.transcription_enabled,
         summary_enabled=settings.summary_enabled,
     )
+
+
+@router.get("/media", response_model=MediaPolicyOut)
+async def read_media_settings(db: Session = Depends(get_db)):
+    return get_system_settings(db, default_tenant(db).id)
 
 
 @router.get("", response_model=SystemSettingOut)
@@ -43,9 +63,29 @@ async def update_settings(payload: SystemSettingUpdate, auth: Auth = Depends(adm
         raise AppError("invalid_file_extensions", "文件扩展名只能包含字母和数字，每个不超过 10 位", 422)
     if not payload.ai_base_url.strip().startswith(("http://", "https://")):
         raise AppError("invalid_ai_url", "AI 接口地址必须以 http:// 或 https:// 开头", 422)
+    allowed_resolutions = {(1280, 720), (1920, 1080)}
+    if (payload.camera_width, payload.camera_height) not in allowed_resolutions or (payload.screen_width, payload.screen_height) not in {*allowed_resolutions, (2560, 1440)}:
+        raise AppError("invalid_media_resolution", "摄像头仅支持 720P/1080P，共享支持 720P/1080P/1440P", 422)
+    if payload.camera_framerate not in {24, 30} or payload.screen_framerate not in {24, 30}:
+        raise AppError("invalid_media_framerate", "摄像头和共享帧率仅支持 24 或 30 帧", 422)
 
     settings.allowed_file_extensions = extensions
     settings.max_file_size_bytes = payload.max_file_size_bytes
+    settings.camera_width = payload.camera_width
+    settings.camera_height = payload.camera_height
+    settings.camera_framerate = payload.camera_framerate
+    settings.camera_bitrate = payload.camera_bitrate
+    settings.screen_width = payload.screen_width
+    settings.screen_height = payload.screen_height
+    settings.screen_framerate = payload.screen_framerate
+    settings.screen_bitrate = payload.screen_bitrate
+    settings.smtp_host = payload.smtp_host.strip()
+    settings.smtp_port = payload.smtp_port
+    settings.smtp_security = payload.smtp_security
+    settings.smtp_username = payload.smtp_username.strip()
+    settings.smtp_from_name = payload.smtp_from_name.strip()
+    if payload.smtp_password:
+        settings.smtp_password_enc = encrypt(payload.smtp_password)
     settings.ai_provider = payload.ai_provider
     settings.ai_base_url = payload.ai_base_url.strip().rstrip("/")
     settings.ai_model = payload.ai_model.strip()
@@ -66,3 +106,16 @@ async def test_settings(auth: Auth = Depends(admin_auth), db: Session = Depends(
     settings = get_system_settings(db, auth.tenant_id)
     detail = await asyncio.to_thread(test_ai_connection, settings)
     return AITestOut(ok=True, detail=detail)
+
+
+@router.post("/test-email", response_model=AITestOut)
+async def test_email(payload: EmailTestRequest, auth: Auth = Depends(admin_auth), db: Session = Depends(get_db)):
+    recipient = payload.recipient.strip()
+    if "@" not in recipient or recipient.startswith("@") or recipient.endswith("@"):
+        raise AppError("invalid_email", "请输入有效的收件邮箱", 422)
+    settings = get_system_settings(db, auth.tenant_id)
+    try:
+        await asyncio.to_thread(send_email, settings, recipient, "MeetingRoom SMTP 测试邮件", "这是一封来自 MeetingRoom 的测试邮件。SMTP 配置已生效，可用于登录验证、MFA、会议通知和邀请分享。")
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise AppError("smtp_test_failed", f"邮件发送失败：{exc}", 502) from exc
+    return AITestOut(ok=True, detail=f"测试邮件已发送至 {recipient}")

@@ -1,0 +1,53 @@
+:root { font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; color: #182235; background: transparent; font-synthesis: none; }
+* { box-sizing: border-box; }
+html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+button, select, input, summary { font: inherit; }
+button, summary { cursor: pointer; }
+button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+svg { width: 18px; height: 18px; flex-shrink: 0; }
+.toolbar-shell { display: flex; flex-direction: column; height: 100%; border: 1px solid #d7deea; border-radius: 14px; background: #ffffff; box-shadow: 0 12px 32px rgb(15 23 42 / 18%); user-select: none; }
+.toolbar-title { display: flex; align-items: center; gap: 6px; min-height: 38px; padding: 4px 5px 4px 10px; border-bottom: 1px solid #e7ebf1; cursor: move; }
+.toolbar-title strong { font-size: 13px; }
+.brand-mark { display: flex; color: #2563eb; }
+.mode-label { margin-left: auto; padding: 3px 6px; border-radius: 999px; background: #eef1f5; color: #58667a; font-size: 10px; }
+.mode-label.active { background: #e8f0ff; color: #1e55c7; }
+.tool-group { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 8px 5px; }
+.tool-button, .icon-button { display: inline-flex; align-items: center; justify-content: center; width: 34px; min-width: 34px; height: 34px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: #4c5a6e; }
+.tool-button { width: 42px; height: 42px; }
+.tool-button:hover, .icon-button:hover { background: #eff2f7; color: #172033; }
+.tool-button.selected { background: #e8f0ff; color: #1e55c7; }
+.icon-button.danger { color: #c92b36; }
+.toolbar-actions { display: flex; align-items: center; gap: 5px; padding: 4px 9px; }
+.style-menu { position: relative; flex: 1; }
+.style-menu summary { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px; border-radius: 8px; color: #4c5a6e; font-size: 12px; list-style: none; }
+.style-menu summary::-webkit-details-marker { display: none; }
+.style-menu summary:hover { background: #eff2f7; }
+.style-menu summary > svg { width: 13px; height: 13px; margin-left: auto; }
+.current-color { width: 17px; height: 17px; border: 1px solid #cbd3df; border-radius: 50%; background: var(--swatch, #ef4444); }
+.style-popover { position: absolute; top: 40px; left: 0; z-index: 5; width: 204px; padding: 10px; border: 1px solid #d7deea; border-radius: 10px; background: #ffffff; box-shadow: 0 10px 24px rgb(15 23 42 / 18%); }
+.style-label { display: block; margin-bottom: 7px; color: #66748a; font-size: 11px; }
+.color-group { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
+.color-button { width: 23px; height: 23px; padding: 0; border: 2px solid #ffffff; border-radius: 50%; background: var(--swatch); box-shadow: 0 0 0 1px #cbd3df; }
+.color-button.selected { box-shadow: 0 0 0 2px #2563eb; }
+#line-width { width: 100%; height: 32px; margin-top: 10px; border: 1px solid #d6dde7; border-radius: 7px; background: #f8fafc; color: #273449; font-size: 12px; }
+.toolbar-footer { display: flex; align-items: center; gap: 8px; margin-top: auto; padding: 6px 9px 4px; }
+.drawing-toggle { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 6px; height: 38px; padding: 0 10px; border: 0; border-radius: 9px; background: #2563eb; color: white; font-size: 12px; font-weight: 600; }
+.drawing-toggle.active { background: #c92b36; }
+#count { color: #66748a; font-size: 11px; white-space: nowrap; }
+.toolbar-status { overflow: hidden; padding: 1px 8px 7px; color: #66748a; font-size: 10px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.dock-handle { display: none; align-items: center; justify-content: center; width: 100%; height: 100%; border: 1px solid #d7deea; border-radius: 12px; background: #ffffff; color: #2563eb; box-shadow: 0 8px 24px rgb(15 23 42 / 18%); }
+.dock-handle svg { width: 22px; height: 22px; }
+body.docked .toolbar-shell { display: none; }
+body.docked .dock-handle { display: flex; }
+.overlay-body, .overlay-body #app { background: transparent; }
+#annotation-canvas { position: fixed; inset: 0; width: 100%; height: 100%; cursor: default; }
+#annotation-canvas.drawing { cursor: crosshair; }
+#text-editor { position: fixed; z-index: 2; display: none; min-width: 180px; max-width: 360px; height: 38px; padding: 6px 9px; border: 1px solid #2563eb; border-radius: 6px; background: rgb(255 255 255 / 94%); box-shadow: 0 5px 18px rgb(0 0 0 / 20%); font-size: 16px; }
+@media (prefers-color-scheme: dark) {
+  .toolbar-shell, .style-popover, .dock-handle { border-color: #344057; background: #151c29; color: #e7ecf5; }
+  .toolbar-title { border-color: #2b3547; }
+  .tool-button, .icon-button, .style-menu summary { color: #b7c2d4; }
+  .tool-button:hover, .icon-button:hover, .style-menu summary:hover { background: #273247; color: #ffffff; }
+  .tool-button.selected { background: #213b68; color: #9dbdff; }
+  #line-width { border-color: #3b465b; background: #202a3b; color: #e7ecf5; }
+}

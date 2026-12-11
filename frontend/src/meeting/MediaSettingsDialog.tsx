@@ -4,7 +4,7 @@ import { useLocalParticipant, usePreviewTracks, useRoomContext } from '@livekit/
 import { LocalVideoTrack, Track } from 'livekit-client';
 import { Button, ErrorText, Field, Modal, inputClass } from '../components/ui';
 import { describeError } from '../lib/errors';
-import { ENHANCED_NOISE_KEY, getMediaAccessIssue } from './mediaPolicy';
+import { ENHANCED_NOISE_KEY, getMediaAccessIssue, useMeetingMediaPolicy } from './mediaPolicy';
 
 function useDeviceList(kind: MediaDeviceKind, open: boolean, onError: (error: Error) => void) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -35,6 +35,7 @@ function deviceOptions(devices: MediaDeviceInfo[], fallback: string) {
 
 export function MediaSettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const room = useRoomContext();
+  const mediaPolicy = useMeetingMediaPolicy();
   const { localParticipant, isCameraEnabled } = useLocalParticipant();
   const mediaAccessIssue = getMediaAccessIssue();
   const [cameraId, setCameraId] = useState(() => room.getActiveDevice('videoinput') ?? 'default');
@@ -54,7 +55,7 @@ export function MediaSettingsDialog({ open, onClose }: { open: boolean; onClose:
     audio: false,
     video: open && previewEnabled && !isCameraEnabled && !mediaAccessIssue ? {
       deviceId: cameraId ? { ideal: cameraId } : undefined,
-      resolution: { width: 1280, height: 720, frameRate: 24 },
+      resolution: { width: mediaPolicy.camera_width, height: mediaPolicy.camera_height, frameRate: mediaPolicy.camera_framerate },
     } : false,
   }, onDeviceError);
   const publishedCamera = localParticipant.getTrackPublication(Track.Source.Camera)?.videoTrack;
@@ -91,7 +92,7 @@ export function MediaSettingsDialog({ open, onClose }: { open: boolean; onClose:
     await run(async () => {
       await localParticipant.setCameraEnabled(!isCameraEnabled, {
         deviceId: cameraId ? { ideal: cameraId } : undefined,
-        resolution: { width: 1280, height: 720, frameRate: 24 },
+        resolution: { width: mediaPolicy.camera_width, height: mediaPolicy.camera_height, frameRate: mediaPolicy.camera_framerate },
       });
       await Promise.all([cameras.refresh(), microphones.refresh(), outputs.refresh()]);
     });

@@ -7,6 +7,7 @@ import { useAuth } from '../components/AuthProvider';
 import { usePageTitle } from '../components/PageTitle';
 import { Badge, Button, CopyField, ErrorText, Field, Loading, Panel, PasswordInput, inputClass } from '../components/ui';
 import { describeError } from '../lib/errors';
+import { isDesktop } from '../lib/desktop';
 import { isMeetingCode } from '../lib/format';
 import { meetingStatusMeta } from '../lib/status';
 import {
@@ -57,7 +58,7 @@ export default function MeetingPage() {
       const result = await joinMeeting(code, {
         password: pwd,
         display_name: name,
-        client: 'web',
+        client: isDesktop() ? 'desktop' : 'web',
         ...(hostToken ? { host_token: hostToken } : {}),
       }, accessCode);
       if (result.host_token) setHostToken(code, result.host_token);

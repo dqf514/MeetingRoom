@@ -775,6 +775,11 @@ def test_system_settings_and_ai_test(client, staff_headers, monkeypatch):
     default = client.get("/api/v1/settings", headers=staff_headers)
     assert default.status_code == 200
     assert default.json()["ai_enabled"] is False
+    assert default.json()["camera_framerate"] == 24
+    public_media = client.get("/api/v1/settings/media")
+    assert public_media.status_code == 200
+    assert public_media.json()["screen_bitrate"] == 4_000_000
+    assert "smtp_password" not in public_media.json()
 
     missing_key = client.put(
         "/api/v1/settings",
@@ -802,16 +807,42 @@ def test_system_settings_and_ai_test(client, staff_headers, monkeypatch):
         "ai_enabled": True,
         "transcription_enabled": True,
         "summary_enabled": True,
+        "camera_width": 1920,
+        "camera_height": 1080,
+        "camera_framerate": 30,
+        "camera_bitrate": 2_500_000,
+        "screen_width": 1920,
+        "screen_height": 1080,
+        "screen_framerate": 30,
+        "screen_bitrate": 5_000_000,
+        "smtp_host": "smtp.example.com",
+        "smtp_port": 465,
+        "smtp_security": "SSL",
+        "smtp_username": "noreply@example.com",
+        "smtp_password": "smtp-secret",
+        "smtp_from_name": "MeetingRoom Test",
     }
     updated = client.put("/api/v1/settings", headers=staff_headers, json=payload)
     assert updated.status_code == 200, updated.text
     assert updated.json()["api_key_configured"] is True
     assert "api_key" not in updated.json()
+    assert updated.json()["camera_width"] == 1920
+    assert updated.json()["screen_bitrate"] == 5_000_000
+    assert updated.json()["smtp_configured"] is True
+    assert "smtp_password" not in updated.json()
+    invalid_media = client.put("/api/v1/settings", headers=staff_headers, json={**payload, "camera_width": 1280, "camera_height": 1080})
+    assert invalid_media.status_code == 422
 
     monkeypatch.setattr("app.routers.settings.test_ai_connection", lambda settings: "连接成功")
     tested = client.post("/api/v1/settings/test-ai", headers=staff_headers)
     assert tested.status_code == 200
     assert tested.json()["ok"] is True
+
+    sent = []
+    monkeypatch.setattr("app.routers.settings.send_email", lambda settings, recipient, subject, content: sent.append((recipient, subject)))
+    emailed = client.post("/api/v1/settings/test-email", headers=staff_headers, json={"recipient": "person@example.com"})
+    assert emailed.status_code == 200, emailed.text
+    assert sent == [("person@example.com", "MeetingRoom SMTP 测试邮件")]
 
 
 def test_ai_transcript_and_summary_are_saved(client, staff_headers, monkeypatch):

@@ -1,4 +1,4 @@
-import { ApiError, apiRequest } from './client';
+import { ApiError, apiRequest, getApiBase } from './client';
 import type {
   ApiKeyCreated,
   ApiKeyInfo,
@@ -10,6 +10,7 @@ import type {
   Health,
   JoinResponse,
   LoginResponse,
+  MediaPolicy,
   Meeting,
   MeetingActivity,
   MeetingCreated,
@@ -75,7 +76,7 @@ export async function getHealth(): Promise<Health> {
   } catch (err) {
     // Some deployments expose health outside the versioned prefix.
     if (err instanceof ApiError && err.status === 404) {
-      return await apiRequest<Health>('/health', { base: '/api' });
+      return await apiRequest<Health>('/health', { base: getApiBase(false) });
     }
     throw err;
   }
@@ -283,16 +284,24 @@ export function listRecordings(
   return apiRequest<Page<Recording>>('/recordings', { query: { ...params }, accessCode });
 }
 
+export function getMediaPolicy(): Promise<MediaPolicy> {
+  return apiRequest<MediaPolicy>('/settings/media');
+}
+
 export function getSystemSettings(accessCode: string): Promise<SystemSettings> {
   return apiRequest<SystemSettings>('/settings', { accessCode });
 }
 
-export function updateSystemSettings(accessCode: string, payload: Omit<SystemSettings, 'api_key_configured'> & { api_key?: string }): Promise<SystemSettings> {
+export function updateSystemSettings(accessCode: string, payload: Omit<SystemSettings, 'api_key_configured' | 'smtp_configured'> & { api_key?: string; smtp_password?: string }): Promise<SystemSettings> {
   return apiRequest<SystemSettings>('/settings', { method: 'PUT', accessCode, body: payload });
 }
 
 export function testAiConnection(accessCode: string): Promise<{ ok: boolean; detail: string }> {
   return apiRequest<{ ok: boolean; detail: string }>('/settings/test-ai', { method: 'POST', accessCode });
+}
+
+export function testEmailConnection(accessCode: string, recipient: string): Promise<{ ok: boolean; detail: string }> {
+  return apiRequest<{ ok: boolean; detail: string }>('/settings/test-email', { method: 'POST', accessCode, body: { recipient } });
 }
 
 /* ---------------------------------------------------------------- webhooks */

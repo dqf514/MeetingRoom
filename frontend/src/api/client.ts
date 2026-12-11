@@ -1,7 +1,13 @@
+import { fetch as desktopFetch } from '@tauri-apps/plugin-http';
+import { getDesktopServerOrigin, isDesktop } from '../lib/desktop';
+
 const rawBase = import.meta.env.VITE_API_BASE || '/api/v1';
 
-/** API base path, e.g. `/api/v1`. */
-export const API_BASE = rawBase.replace(/\/+$/, '');
+export function getApiBase(versioned = true): string {
+  const desktopOrigin = getDesktopServerOrigin();
+  if (desktopOrigin) return `${desktopOrigin}/${versioned ? 'api/v1' : 'api'}`;
+  return versioned ? rawBase.replace(/\/+$/, '') : '/api';
+}
 
 export class ApiError extends Error {
   readonly code: string;
@@ -121,7 +127,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     timeoutMs = 20000,
     signal,
   } = options;
-  const url = `${base ?? API_BASE}${path}${buildQuery(query)}`;
+  const url = `${base ?? getApiBase()}${path}${buildQuery(query)}`;
 
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -134,7 +140,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const timeout = controller ? globalThis.setTimeout(() => controller.abort(), timeoutMs) : undefined;
   let res: Response;
   try {
-    res = await fetch(url, {
+    const request = isDesktop() ? desktopFetch : globalThis.fetch;
+    res = await request(url, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),

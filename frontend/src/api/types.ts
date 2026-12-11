@@ -182,7 +182,18 @@ export type MeetingActivity = {
   created_at: string;
 };
 
-export type SystemSettings = {
+export type MediaPolicy = {
+  camera_width: number;
+  camera_height: number;
+  camera_framerate: number;
+  camera_bitrate: number;
+  screen_width: number;
+  screen_height: number;
+  screen_framerate: number;
+  screen_bitrate: number;
+};
+
+export type SystemSettings = MediaPolicy & {
   allowed_file_extensions: string[];
   max_file_size_bytes: number;
   ai_provider: string;
@@ -193,4 +204,10 @@ export type SystemSettings = {
   ai_enabled: boolean;
   transcription_enabled: boolean;
   summary_enabled: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_security: 'SSL' | 'STARTTLS' | 'None';
+  smtp_username: string;
+  smtp_from_name: string;
+  smtp_configured: boolean;
 };

@@ -2,6 +2,7 @@ import { KeyRound, LogOut, Moon, Sun, UserRound, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { AuthDialog } from './AuthDialog';
+import { DesktopDownloadLink } from './DesktopDownloadLink';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
 
@@ -48,7 +49,8 @@ export function TopBar() {
             <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `inline-flex min-h-11 items-center rounded-xl px-3.5 text-sm font-medium transition-colors ${isActive ? 'bg-confirm/10 font-semibold text-link shadow-sm' : 'text-ink-dim hover:bg-panel-2/60 hover:text-ink'}`}>{item.label}</NavLink>
           ))}
         </nav>
-        <div ref={accountRef} className="relative ml-auto">
+        <div className="ml-auto"><DesktopDownloadLink /></div>
+        <div ref={accountRef} className="relative">
           <button
             type="button"
             className="flex h-11 max-w-40 cursor-pointer items-center gap-2 rounded-full border border-confirm/20 bg-confirm/10 py-1.5 pl-1.5 pr-3.5 text-link outline-none transition hover:border-focus hover:bg-confirm/15 focus-visible:ring-2 focus-visible:ring-focus sm:max-w-56"
