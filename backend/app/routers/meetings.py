@@ -50,7 +50,7 @@ from ..schemas import (
     ParticipantTokenRequest,
     TrackOut,
 )
-from ..security import hash_secret, verify_secret
+from ..security import decrypt, encrypt, hash_secret, verify_secret
 
 router = APIRouter(prefix="/meetings", tags=["meetings"])
 logger = logging.getLogger("meetingroom")
@@ -275,6 +275,7 @@ async def create_meeting(
             tenant_id=tenant.id,
             meeting_code=code,
             password_hash=hash_secret(password) if password else "",
+            password_enc=encrypt(password) if password else "",
             host_token_hash=hash_secret(occurrence_token),
             owner_id=owner_id,
             title=payload.title,
@@ -363,6 +364,13 @@ async def join_meeting(
     if not (has_host_token or is_creator or is_authenticated_member) and meeting.password_hash and not verify_secret(payload.password, meeting.password_hash):
         raise AppError("invalid_password", "会议密码错误", 403)
 
+    meeting_password = ""
+    if meeting.password_hash:
+        if not meeting.password_enc and payload.password and verify_secret(payload.password, meeting.password_hash):
+            meeting.password_enc = encrypt(payload.password)
+        if meeting.password_enc:
+            meeting_password = decrypt(meeting.password_enc)
+
     tenant = db.get(Tenant, meeting.tenant_id) or default_tenant(db)
     try:
         async with asyncio.timeout(8):
@@ -438,6 +446,7 @@ async def join_meeting(
         meeting=meeting_out(meeting, db),
         participant=ParticipantIdentityOut(identity=identity, display_name=payload.display_name, role=role),
         host_token=issued_host_token,
+        meeting_password=meeting_password,
     )
 
 
@@ -447,6 +456,7 @@ async def reset_meeting_password(meeting: Meeting = Depends(meeting_admin), db: 
         raise AppError("meeting_ended", "已结束会议不能重置密码", 409)
     password = f"{secrets.randbelow(1_000_000):06d}"
     meeting.password_hash = hash_secret(password)
+    meeting.password_enc = encrypt(password)
     db.commit()
     return {"password": password}
 

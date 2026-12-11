@@ -62,7 +62,8 @@ export default function MeetingPage() {
         ...(hostToken ? { host_token: hostToken } : {}),
       }, accessCode);
       if (result.host_token) setHostToken(code, result.host_token);
-      if (pwd) setKnownPassword(code, pwd);
+      const meetingPassword = result.meeting_password || pwd;
+      if (meetingPassword) setKnownPassword(code, meetingPassword);
       setJoinSession(code, result);
       setLastDisplayName(name);
       setJoin(result);

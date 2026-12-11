@@ -9,12 +9,13 @@ from sqlalchemy.orm import Session
 from ..audit import write_audit
 from ..captcha import consume_captcha, issue_captcha
 from ..config import get_settings
+from ..contacts import normalize_contacts
 from ..db import get_db
 from ..deps import Auth, default_tenant, session_token_hash, user_auth
 from ..errors import AppError
 from ..mailer import send_email
 from ..models import AuthSession, EmailLoginCode, User, utcnow
-from ..schemas import CaptchaOut, EmailCodeOut, EmailCodeRequest, EmailLoginRequest, LoginRequest, LoginResponse, PasswordChange, UserOut
+from ..schemas import CaptchaOut, EmailCodeOut, EmailCodeRequest, EmailLoginRequest, LoginRequest, LoginResponse, PasswordChange, ProfileUpdate, UserOut
 from ..settings_service import get_system_settings
 from ..security import client_ip, hash_secret, rate_limiter, verify_secret
 
@@ -162,6 +163,19 @@ async def email_login(payload: EmailLoginRequest, request: Request, db: Session 
 @router.get("/me", response_model=UserOut)
 async def me(auth: Auth = Depends(user_auth), db: Session = Depends(get_db)):
     return user_out(db.get(User, auth.user_id))
+
+
+@router.patch("/profile", response_model=UserOut)
+async def update_profile(payload: ProfileUpdate, auth: Auth = Depends(user_auth), db: Session = Depends(get_db)):
+    user = db.get(User, auth.user_id)
+    email, phone = normalize_contacts(payload.email, payload.phone)
+    if email and db.query(User).filter(User.tenant_id == user.tenant_id, User.email == email, User.id != user.id).first() is not None:
+        raise AppError("email_exists", "该邮箱已绑定其他用户", 409)
+    user.display_name = payload.display_name.strip()
+    user.email = email
+    user.phone = phone
+    db.commit()
+    return user_out(user)
 
 
 @router.post("/logout", status_code=204)

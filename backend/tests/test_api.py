@@ -35,6 +35,8 @@ def test_health_reports_all_checks(client):
     payload = response.json()
     assert payload["status"] == "ok"
     assert {check["name"] for check in payload["checks"]} == {"database", "livekit", "egress", "storage"}
+    ping = client.get("/api/v1/ping")
+    assert ping.status_code == 200 and ping.json()["ok"] is True
 
 
 def test_create_meeting_requires_credentials(client):
@@ -123,6 +125,9 @@ def test_join_flow(client, staff_headers):
     payload = joined.json()
     assert payload["participant"]["role"] == "participant"
     assert payload["meeting"]["status"] == "active"
+    assert payload["meeting_password"] == meeting["password"]
+    public_meeting = client.get(f"/api/v1/meetings/{meeting['meeting_code']}").json()
+    assert "meeting_password" not in public_meeting and "password" not in public_meeting
 
     claims = json.loads(base64.urlsafe_b64decode(payload["token"].split(".")[1] + "==").decode())
     assert claims["tenant_id"]
@@ -1010,6 +1015,7 @@ def test_logged_in_member_joins_without_password_and_uses_account_name(client, s
     assert joined.status_code == 200, joined.text
     assert joined.json()["participant"]["display_name"] == "登录参会者"
     assert joined.json()["participant"]["role"] == "participant"
+    assert joined.json()["meeting_password"] == meeting["password"]
     assert joined.json()["host_token"] is None
 
 
@@ -1395,3 +1401,20 @@ def test_multiple_ai_models_defaults_and_usage(client, staff_headers, monkeypatc
     assert disabled.status_code == 200
     assert disabled.json()["default_minutes"] is False
     assert disabled.json()["default_transcription"] is False
+
+
+def test_user_can_edit_own_profile_but_not_roles(client, staff_headers):
+    updated = client.patch("/api/v1/auth/profile", headers=staff_headers, json={
+        "display_name": "管理员新姓名",
+        "email": "Admin.Profile@Example.com",
+        "phone": "+86 138-0013-8000",
+        "role": "operator",
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["display_name"] == "管理员新姓名"
+    assert updated.json()["email"] == "admin.profile@example.com"
+    assert updated.json()["phone"] == "+8613800138000"
+    assert updated.json()["role"] == "admin"
+    current = client.get("/api/v1/auth/me", headers=staff_headers)
+    assert current.json()["display_name"] == "管理员新姓名"
+    assert client.patch("/api/v1/auth/profile", headers=staff_headers, json={"display_name": "管理员", "email": "invalid", "phone": ""}).status_code == 422

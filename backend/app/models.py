@@ -111,6 +111,7 @@ class Meeting(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     meeting_code: Mapped[str] = mapped_column(String(16), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(Text)
+    password_enc: Mapped[str] = mapped_column(Text, default="")
     host_token_hash: Mapped[str] = mapped_column(Text)
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     host_identity: Mapped[str | None] = mapped_column(String(128), nullable=True)

@@ -24,6 +24,11 @@ def _failed_check(name: str, started: float, exc: Exception) -> HealthCheckOut:
     return _check(name, False, "连接失败，请检查服务配置与运行状态", started)
 
 
+@router.get("/ping")
+async def ping():
+    return {"ok": True}
+
+
 @router.get("/health", response_model=HealthOut)
 async def health(db: Session = Depends(get_db)):
     checks: list[HealthCheckOut] = []

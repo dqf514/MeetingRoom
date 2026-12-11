@@ -40,6 +40,7 @@ def apply_schema_updates() -> None:
         },
         "meetings": {
             "description": "TEXT DEFAULT ''",
+            "password_enc": "TEXT DEFAULT ''",
             "owner_id": "VARCHAR(32)",
             "host_identity": "VARCHAR(128)",
             "screen_share_enabled": "BOOLEAN DEFAULT 1",

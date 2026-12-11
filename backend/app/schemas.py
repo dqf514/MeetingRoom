@@ -110,6 +110,7 @@ class JoinResponse(BaseModel):
     meeting: MeetingOut
     participant: ParticipantIdentityOut
     host_token: str | None = None
+    meeting_password: str = ""
 
 
 class TrackOut(BaseModel):
@@ -524,6 +525,12 @@ class EmailCodeOut(BaseModel):
 class PasswordChange(BaseModel):
     current_password: str = Field(min_length=8, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
+
+
+class ProfileUpdate(BaseModel):
+    display_name: str = Field(min_length=1, max_length=100)
+    email: str = Field(default="", max_length=320)
+    phone: str = Field(default="", max_length=32)
 
 
 class UserCreate(BaseModel):

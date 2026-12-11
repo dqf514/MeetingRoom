@@ -1,10 +1,12 @@
 import {
   Brush,
+  CalendarDays,
   Link2,
+  Maximize2,
+  Minimize2,
   Mic,
   MicOff,
   MonitorUp,
-  PhoneOff,
   Users,
   Video,
   Vote,
@@ -29,7 +31,8 @@ import {
   useTracks,
 } from '@livekit/components-react';
 import { ConnectionQuality, Track, VideoQuality, type Participant as LiveKitParticipant } from 'livekit-client';
-import { endMeeting, getMeeting } from '../api/endpoints';
+import { endMeeting, getMeeting, patchMeeting } from '../api/endpoints';
+import { apiRequest } from '../api/client';
 import type { JoinResponse, Meeting } from '../api/types';
 import { Badge, Button, ConfirmDialog, CopyButton, CopyField, ErrorText, Field, Modal, inputClass } from '../components/ui';
 import { useAuth } from '../components/AuthProvider';
@@ -43,6 +46,7 @@ import { HostTransferButton, HostTransferListener, MicrophoneInvitationListener,
 import { ChatPanel } from './ChatPanel';
 import { CollaborationPanel } from './CollaborationPanel';
 import { CollaborationPrompts } from './CollaborationPrompts';
+import { DeviceDropdown, ShareModeDropdown } from './ControlDropdown';
 import { isRecordingLive, useRecording } from './useRecording';
 import { useUnreadActivity } from './useUnreadActivity';
 import { AnnotationSessionPrompt, ScreenShareView } from './ScreenShareView';
@@ -99,19 +103,75 @@ function AudioParticipantCard({ participant, compact = false }: { participant: L
   );
 }
 
-function ConnectionBadge() {
+function NetworkSignal() {
   const state = useConnectionState();
-  const label = state === 'connected' ? '已连接' : state === 'connecting' ? '连接中' : state === 'reconnecting' ? '重连中' : '未连接';
-  const tone = state === 'connected' ? 'ok' : state === 'disconnected' ? 'danger' : 'warn';
-  return <span role="status"><Badge tone={tone}>{label}</Badge></span>;
-}
-
-function NetworkQualityBadge() {
   const { localParticipant } = useLocalParticipant();
   const { quality } = useConnectionQualityIndicator({ participant: localParticipant });
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [ping, setPing] = useState<number | null>(null);
+  const [pinging, setPinging] = useState(false);
+  const [pingError, setPingError] = useState('');
+  const connected = state === 'connected';
   const weak = quality === ConnectionQuality.Poor || quality === ConnectionQuality.Lost;
-  const label = weak ? '弱网 · 音频优先' : quality === ConnectionQuality.Unknown ? '网络检测中' : '网络良好';
-  return <span role="status" title="弱网时自动降低视频码率，优先保障音频"><Badge tone={weak ? 'warn' : 'ok'}>{label}</Badge></span>;
+  const bars = !connected ? 0 : weak ? 1 : quality === ConnectionQuality.Unknown ? 2 : 3;
+  const label = !connected ? '网络未连接' : weak ? '网络较弱，音频优先' : quality === ConnectionQuality.Unknown ? '网络检测中' : '网络连接正常';
+  const color = !connected ? 'text-danger-soft' : weak ? 'text-warn-ink' : 'text-success';
+
+  const measure = useCallback(async () => {
+    setPinging(true);
+    setPingError('');
+    const started = performance.now();
+    try {
+      await apiRequest('/ping', { timeoutMs: 5000 });
+      setPing(Math.max(1, Math.round(performance.now() - started)));
+    } catch {
+      setPing(null);
+      setPingError('检测失败，请检查网络连接');
+    } finally {
+      setPinging(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void measure();
+    const outside = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open, measure]);
+
+  return (
+    <div ref={rootRef} className="relative shrink-0">
+      <button type="button" className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl outline-none transition-colors hover:bg-panel-2 focus-visible:ring-2 focus-visible:ring-focus ${color}`} aria-label={`${label}，点击查看服务器延迟`} aria-expanded={open} aria-controls="network-signal-popover" title={label} onClick={() => setOpen((current) => !current)}>
+        <span aria-hidden="true" className="flex h-5 items-end gap-1">
+          {[2, 3.5, 5].map((height, index) => <span key={height} className={`w-1 rounded-sm ${index < bars ? 'bg-current' : 'bg-line'}`} style={{ height: `${height * 4}px` }} />)}
+        </span>
+      </button>
+      {open ? <section id="network-signal-popover" className="absolute left-0 top-[calc(100%+8px)] z-40 w-64 rounded-xl border border-line bg-panel p-4 shadow-panel">
+        <h2 className="text-sm font-semibold text-ink">{label}</h2>
+        <button type="button" className="mt-1 min-h-8 cursor-pointer px-0 text-left text-xs text-link hover:underline" onClick={() => void measure()}>点击检查网络</button>
+        <dl className="mt-2 flex items-center justify-between gap-3 border-t border-line/70 pt-3 text-xs"><dt className="text-ink-dim">服务器延迟</dt><dd className="font-mono font-medium tabular-nums text-ink">{pinging ? '检测中…' : ping !== null ? `${ping} ms` : '—'}</dd></dl>
+        {pingError ? <p role="alert" className="mt-2 text-xs text-danger-soft">{pingError}</p> : null}
+      </section> : null}
+    </div>
+  );
+}
+
+function MeetingClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const date = now.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' });
+  const time = now.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return <time dateTime={now.toISOString()} aria-label={`当前时间 ${date} ${time}`} className="flex items-center gap-2 whitespace-nowrap text-xs text-ink-dim"><CalendarDays aria-hidden="true" className="h-4 w-4 text-ink-faint" /><span>{date}</span><span className="font-mono text-sm font-medium tabular-nums text-ink">{time}</span></time>;
 }
 
 function RecordingNotice({ active }: { active: boolean }) {
@@ -280,6 +340,7 @@ function ControlBar({
   code,
   join,
   meeting,
+  onMeetingChange,
   onLeave,
   onEnded,
   showPanel,
@@ -303,7 +364,7 @@ function ControlBar({
   const room = useRoomContext();
   const mediaPolicy = useMeetingMediaPolicy();
   const mediaAccessIssue = getMediaAccessIssue();
-  const { token: accessCode, user } = useAuth();
+  const { token: accessCode } = useAuth();
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled, isScreenShareEnabled } =
     useLocalParticipant();
   const participants = useParticipants();
@@ -311,14 +372,16 @@ function ControlBar({
   const [error, setError] = useState('');
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [leaveMenuOpen, setLeaveMenuOpen] = useState(false);
   const [confirmTransfer, setConfirmTransfer] = useState(false);
   const [confirmStopRecording, setConfirmStopRecording] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shareModeBusy, setShareModeBusy] = useState(false);
   const [transferIdentity, setTransferIdentity] = useState('');
+  const leaveMenuRef = useRef<HTMLDivElement>(null);
 
   const currentRole = parseRole(localParticipant?.metadata) || join.participant.role;
   const isHost = currentRole === 'host';
-  const canEndMeeting = isHost || user?.role === 'admin' || meeting?.owner_id === user?.id;
   const [hostToken, setHostToken] = useState(() => resolveHostToken(code));
   const recording = useRecording(code, hostToken, isHost && Boolean(hostToken));
   const handleHostToken = useCallback((token: string) => setHostToken(token), []);
@@ -328,6 +391,18 @@ function ControlBar({
     setHostToken('');
   }, [code, isHost]);
   const { quality } = useConnectionQualityIndicator({ participant: localParticipant });
+
+  useEffect(() => {
+    if (!leaveMenuOpen) return;
+    const outside = (event: PointerEvent) => { if (!leaveMenuRef.current?.contains(event.target as Node)) setLeaveMenuOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setLeaveMenuOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [leaveMenuOpen]);
 
   useEffect(() => {
     if (!isDesktop()) return;
@@ -380,6 +455,20 @@ function ControlBar({
       setError(describeError(err));
     }
   }, [localParticipant, isScreenShareEnabled, mediaPolicy]);
+
+  const changeShareMode = useCallback(async (allowAll: boolean) => {
+    if (!meeting) return;
+    setShareModeBusy(true);
+    setError('');
+    try {
+      const updated = await patchMeeting(code, hostToken, { screen_share_enabled: allowAll }, accessCode);
+      onMeetingChange(updated);
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setShareModeBusy(false);
+    }
+  }, [meeting, code, hostToken, accessCode, onMeetingChange]);
 
   const handleEnd = useCallback(async () => {
     if (!hostToken && !accessCode) {
@@ -460,7 +549,7 @@ function ControlBar({
 
       <div className="meeting-controls flex flex-wrap items-center justify-center gap-1 px-2 py-2 sm:px-3">
         <div className="flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-xl border border-line/80 bg-panel-2/50 p-1 shadow-sm">
-          <MeetingControlButton
+          <div className="flex shrink-0 items-start"><MeetingControlButton
             label="麦克风"
             icon={isMicrophoneEnabled ? <Mic aria-hidden="true" className="h-4.5 w-4.5" /> : <MicOff aria-hidden="true" className="h-4.5 w-4.5" />}
             danger={!isMicrophoneEnabled}
@@ -468,9 +557,9 @@ function ControlBar({
             onClick={() => void toggleMic()}
             disabled={Boolean(mediaAccessIssue)}
             ariaLabel={isMicrophoneEnabled ? '静音' : '取消静音'}
-            title={mediaAccessIssue || (isMicrophoneEnabled ? '点击静音' : '点击开启麦克风')}
-          />
-          <MeetingControlButton
+            title={mediaAccessIssue || (isMicrophoneEnabled ? '点击静音，不影响收听会议' : '点击开启麦克风')}
+          /><DeviceDropdown kind="audioinput" disabled={Boolean(mediaAccessIssue)} onError={setError} /></div>
+          <div className="flex shrink-0 items-start"><MeetingControlButton
             label="摄像头"
             icon={isCameraEnabled ? <Video aria-hidden="true" className="h-4.5 w-4.5" /> : <VideoOff aria-hidden="true" className="h-4.5 w-4.5" />}
             danger={!isCameraEnabled}
@@ -479,16 +568,16 @@ function ControlBar({
             disabled={Boolean(mediaAccessIssue)}
             ariaLabel={isCameraEnabled ? '关闭摄像头' : '开启摄像头'}
             title={mediaAccessIssue || (isCameraEnabled ? '点击关闭摄像头' : '点击开启摄像头')}
-          />
-          <MeetingControlButton
+          /><DeviceDropdown kind="videoinput" disabled={Boolean(mediaAccessIssue)} onError={setError} /></div>
+          <div className="flex shrink-0 items-start"><MeetingControlButton
             label={isScreenShareEnabled ? '停止共享' : '共享屏幕'}
             icon={<MonitorUp aria-hidden="true" className="h-4.5 w-4.5" />}
             active={isScreenShareEnabled}
             pressed={isScreenShareEnabled}
             onClick={() => void toggleScreen()}
-            disabled={Boolean(mediaAccessIssue) || !meeting?.screen_share_enabled}
-            title={mediaAccessIssue || (meeting?.screen_share_enabled ? '共享当前屏幕或窗口' : '主持人已关闭屏幕共享')}
-          />
+            disabled={Boolean(mediaAccessIssue) || (!isHost && meeting?.screen_share_enabled === false)}
+            title={mediaAccessIssue || (isHost || meeting?.screen_share_enabled !== false ? '共享当前屏幕或窗口' : '当前仅主持人可共享')}
+          />{isHost ? <ShareModeDropdown allAllowed={meeting?.screen_share_enabled !== false} disabled={shareModeBusy || (!hostToken && !accessCode)} onChange={(allowAll) => void changeShareMode(allowAll)} /> : null}</div>
           {isDesktop() && isScreenShareEnabled ? <MeetingControlButton
             label="桌面标注"
             icon={<Brush aria-hidden="true" className="h-4.5 w-4.5" />}
@@ -532,17 +621,14 @@ function ControlBar({
             ariaLabel={`${showPanel ? '关闭' : '打开'}参会者列表，当前 ${participants.length} 人`}
           />
           <MeetingControlButton label="设置" icon={<Settings aria-hidden="true" className="h-4.5 w-4.5" />} onClick={() => setSettingsOpen(true)} title="摄像头、麦克风与输出设备" />
-          {canEndMeeting ? <MeetingControlButton
-            label="结束"
-            icon={<PhoneOff aria-hidden="true" className="h-4.5 w-4.5" />}
-            danger
-            busy={busy}
-            disabled={!hostToken && !accessCode}
-            onClick={() => setConfirmEnd(true)}
-            ariaLabel="结束会议"
-            title={hostToken || accessCode ? '结束本次会议' : '正在同步主持人凭据'}
-          /> : null}
-          <Button variant="danger" size="md" className="h-11 rounded-lg px-4 text-sm" busy={busy} onClick={requestLeave}>离开</Button>
+          <div ref={leaveMenuRef} className="relative shrink-0">
+            <Button variant="danger" size="md" className="h-11 rounded-lg px-4 text-sm" busy={busy} aria-haspopup="menu" aria-expanded={leaveMenuOpen} onClick={() => setLeaveMenuOpen((current) => !current)}>离开</Button>
+            {leaveMenuOpen ? <div role="menu" aria-label="离开会议选项" className="absolute bottom-[calc(100%+10px)] right-0 z-40 flex w-56 flex-col gap-2 rounded-xl border border-line bg-panel p-3 shadow-panel">
+              {isHost ? <Button variant="danger" size="md" role="menuitem" disabled={!hostToken && !accessCode} onClick={() => { setLeaveMenuOpen(false); setConfirmEnd(true); }}>全员结束会议</Button> : null}
+              <Button variant="subtle" size="md" role="menuitem" onClick={() => { setLeaveMenuOpen(false); requestLeave(); }}>离开会议</Button>
+              <Button variant="ghost" size="sm" role="menuitem" onClick={() => setLeaveMenuOpen(false)}>取消</Button>
+            </div> : null}
+          </div>
         </div>
       </div>
       <MediaSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
@@ -609,6 +695,8 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
   const [showChat, setShowChat] = useState(false);
   const [showCollaboration, setShowCollaboration] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fallbackFullscreen, setFallbackFullscreen] = useState(false);
   const [annotationSnapshot, setAnnotationSnapshot] = useState<string | null>(null);
   const [viewLayout, setViewLayout] = useState<ViewLayout>(() => {
     const saved = window.localStorage.getItem('meeting_view_layout');
@@ -627,7 +715,7 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
     chatUnread ? `${chatUnread} 条未读聊天消息` : '',
     collaborationUnread ? `${collaborationUnread} 项未读投票或签到` : '',
   ].filter(Boolean).join('，');
-  const invitationPassword = getKnownPassword(code);
+  const invitationPassword = join.meeting_password || getKnownPassword(code);
   const invitationUrl = meeting?.join_url ?? `${getMeetingWebOrigin()}/m/${code}`;
   const invitationPasswordText = meeting?.password_required ? invitationPassword || '请在会议设置中查看或重置' : '无需密码';
   const invitationText = [
@@ -638,6 +726,38 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
     `会议密码：${invitationPasswordText}`,
     `快速加入：${invitationUrl}`,
   ].join('\n');
+
+  useEffect(() => {
+    const update = () => setFullscreen(Boolean(document.fullscreenElement) || fallbackFullscreen);
+    document.addEventListener('fullscreenchange', update);
+    return () => document.removeEventListener('fullscreenchange', update);
+  }, [fallbackFullscreen]);
+
+  useEffect(() => {
+    if (!fallbackFullscreen) return;
+    const exit = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setFallbackFullscreen(false);
+      setFullscreen(false);
+    };
+    window.addEventListener('keydown', exit);
+    return () => window.removeEventListener('keydown', exit);
+  }, [fallbackFullscreen]);
+
+  const toggleFullscreen = useCallback(async () => {
+    if (fallbackFullscreen) {
+      setFallbackFullscreen(false);
+      setFullscreen(false);
+      return;
+    }
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      setFallbackFullscreen(true);
+      setFullscreen(true);
+    }
+  }, [fallbackFullscreen]);
 
   const handleDisconnected = useCallback(async () => {
     let status = '';
@@ -701,21 +821,24 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
       options={roomOptions}
       connectOptions={MEETING_CONNECT_OPTIONS}
       onDisconnected={() => void handleDisconnected()}
-      className="flex h-full min-h-0 flex-col bg-bg"
+      className={`${fallbackFullscreen ? 'fixed inset-0 z-50' : ''} flex h-full min-h-0 flex-col bg-bg`}
     >
-      <header className="z-10 flex min-h-16 shrink-0 items-center gap-3 border-b border-line/80 bg-panel px-3 py-2 shadow-sm sm:px-4">
+      <header className="relative z-10 flex min-h-16 shrink-0 items-center gap-3 border-b border-line/80 bg-panel px-3 py-2 shadow-sm sm:px-4">
         <div className="min-w-0">
           <h1 className="truncate text-[15px] font-bold tracking-[-0.01em] text-ink">{meeting?.title || `会议 ${code}`}</h1>
           <p className="mt-0.5 font-mono text-xs tracking-wider text-ink-faint">{code}</p>
         </div>
-        <ConnectionBadge />
-        <div className="hidden sm:block"><NetworkQualityBadge /></div>
+        <NetworkSignal />
+        <div className="pointer-events-none absolute left-1/2 top-1/2 hidden -translate-x-1/2 -translate-y-1/2 xl:block"><MeetingClock /></div>
         {meeting?.locked ? <Badge tone="warn">已锁定</Badge> : null}
         {meeting?.recording_active ? <Badge tone="danger"><Circle aria-hidden="true" className="h-2 w-2 fill-current" />正在录制</Badge> : null}
         <div className="ml-auto flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-line bg-panel-2/50 p-1" role="group" aria-label="会议视图">
           {VIEW_OPTIONS.map((option) => <button key={option.value} type="button" aria-pressed={viewLayout === option.value} className={`min-h-8 shrink-0 cursor-pointer rounded-lg border px-2.5 text-xs font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-focus ${viewLayout === option.value ? 'border-confirm bg-panel text-link shadow-sm' : 'border-transparent text-ink-dim hover:bg-panel hover:text-ink'}`} onClick={() => { setViewLayout(option.value); window.localStorage.setItem('meeting_view_layout', option.value); }}>{option.label}</button>)}
         </div>
-        {meeting ? <div className="ml-2 hidden sm:block"><Button variant="subtle" size="sm" icon={<Link2 aria-hidden="true" className="h-4 w-4" />} onClick={() => setInviteOpen(true)}>邀请</Button></div> : null}
+        <div className="ml-2 hidden items-center gap-2 sm:flex">
+          {!isDesktop() ? <Button variant="ghost" size="sm" icon={fullscreen ? <Minimize2 aria-hidden="true" className="h-4 w-4" /> : <Maximize2 aria-hidden="true" className="h-4 w-4" />} onClick={() => void toggleFullscreen()} title={fullscreen ? '退出全屏（Esc）' : '全屏显示（Esc 退出）'}>{fullscreen ? '退出全屏' : '全屏'}</Button> : null}
+          {meeting ? <Button variant="subtle" size="sm" icon={<Link2 aria-hidden="true" className="h-4 w-4" />} onClick={() => setInviteOpen(true)}>邀请</Button> : null}
+        </div>
       </header>
       <RecordingNotice active={Boolean(meeting?.recording_active)} />
       <CollaborationPrompts code={code} join={join} poll={collaborationState.active_poll} checkin={collaborationState.active_checkin} suppressed={showCollaboration} />

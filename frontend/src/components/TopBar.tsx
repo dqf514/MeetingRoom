@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { AuthDialog } from './AuthDialog';
 import { DesktopDownloadLink } from './DesktopDownloadLink';
+import { ProfileDialog } from './ProfileDialog';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
 
@@ -19,6 +20,7 @@ export function TopBar() {
   const { theme, toggleTheme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -65,6 +67,7 @@ export function TopBar() {
           </button>
           {menuOpen ? (
             <div id="account-menu" role="menu" className="absolute right-0 top-[calc(100%+8px)] w-52 rounded-2xl border border-line bg-panel p-2 shadow-xl shadow-black/10">
+              <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setProfileOpen(true); }} className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-left text-sm text-ink outline-none transition hover:bg-panel-2 focus-visible:ring-2 focus-visible:ring-focus"><UserRound aria-hidden="true" className="h-4 w-4 text-ink-dim" />个人信息</button>
               <button type="button" role="menuitem" onClick={() => { toggleTheme(); setMenuOpen(false); }} className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-left text-sm text-ink outline-none transition hover:bg-panel-2 focus-visible:ring-2 focus-visible:ring-focus">{theme === 'light' ? <Moon aria-hidden="true" className="h-4 w-4 text-ink-dim" /> : <Sun aria-hidden="true" className="h-4 w-4 text-ink-dim" />}{theme === 'light' ? '深色模式' : '浅色模式'}</button>
               <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setPasswordOpen(true); }} className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-left text-sm text-ink outline-none transition hover:bg-panel-2 focus-visible:ring-2 focus-visible:ring-focus"><KeyRound aria-hidden="true" className="h-4 w-4 text-ink-dim" />修改密码</button>
               <div className="my-1 border-t border-line/70" />
@@ -77,6 +80,7 @@ export function TopBar() {
         {NAV.map((item) => <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `flex min-h-14 items-center justify-center text-sm font-medium ${isActive ? 'bg-confirm/10 font-semibold text-link' : 'text-ink-dim'}`}>{item.label}</NavLink>)}
       </nav>
       <AuthDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />
+      <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
     </>
   );
 }

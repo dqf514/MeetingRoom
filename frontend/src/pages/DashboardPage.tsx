@@ -7,6 +7,7 @@ import { useAuth } from '../components/AuthProvider';
 import { HostAccountInput } from '../components/HostAccountInput';
 import { MeetingSettingsDialog } from '../components/MeetingSettingsDialog';
 import { PageHeader } from '../components/PageHeader';
+import { ParticipantPicker } from '../components/ParticipantPicker';
 import { usePageTitle } from '../components/PageTitle';
 import {
   Badge,
@@ -58,7 +59,6 @@ export default function DashboardPage() {
   const [externalEmails, setExternalEmails] = useState<string[]>([]);
   const [maxParticipants, setMaxParticipants] = useState('');
   const [passwordRequired, setPasswordRequired] = useState(true);
-  const [screenShareEnabled, setScreenShareEnabled] = useState(true);
   const [recordingEnabled, setRecordingEnabled] = useState(false);
   const [scheduledStart, setScheduledStart] = useState(() => defaultMeetingStart());
   const [scheduledEnd, setScheduledEnd] = useState(() => addMinutesToLocal(defaultMeetingStart(), 60));
@@ -85,15 +85,25 @@ export default function DashboardPage() {
     void listUserOptions(accessCode).then((page) => setUsers(page.items)).catch((error) => setCreateError(describeError(error)));
   }, [accessCode]);
 
-  function addExternalEmail() {
-    const email = externalEmail.trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      setCreateError('请输入有效的外部参会邮箱');
-      return;
+  function addExternalEmail(raw = externalEmail): boolean {
+    const emails = raw.split(/[,，]/).map((email) => email.trim().toLowerCase()).filter(Boolean);
+    if (!emails.length || emails.some((email) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))) {
+      setCreateError('请输入有效邮箱，多个邮箱可用中文或英文逗号分隔');
+      return false;
     }
-    setExternalEmails((current) => current.includes(email) ? current : [...current, email]);
+    setExternalEmails((current) => [...new Set([...current, ...emails])]);
     setExternalEmail('');
     setCreateError('');
+    return true;
+  }
+
+  function changeExternalEmail(value: string) {
+    if (!/[,，]$/.test(value)) {
+      setExternalEmail(value);
+      return;
+    }
+    const completed = value.slice(0, -1);
+    if (!completed.trim() || addExternalEmail(completed)) setExternalEmail('');
   }
 
   async function handleCreate(event: React.FormEvent) {
@@ -127,7 +137,6 @@ export default function DashboardPage() {
         host_user_id: hostUserId,
         ...(maxParticipants.trim() ? { max_participants: max } : {}),
         password_required: passwordRequired,
-        screen_share_enabled: screenShareEnabled,
         recording_enabled: recordingEnabled,
         participant_user_ids: participantUserIds,
         external_emails: externalEmails,
@@ -188,42 +197,27 @@ export default function DashboardPage() {
         <form className="flex flex-col gap-4" onSubmit={handleCreate}>
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(340px,.55fr)]">
             <div className="flex flex-col gap-4">
-              <Field label="会议标题">
-                <input
-                  className={createInputClass}
-                  value={title}
-                  maxLength={200}
-                  autoComplete="off"
-                  placeholder="输入会议标题"
-                  onChange={(event) => setTitle(event.target.value)}
-                />
-              </Field>
-              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_140px]">
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_minmax(220px,.8fr)_120px]">
+                <Field label="会议标题">
+                  <input className={createInputClass} value={title} maxLength={200} autoComplete="off" placeholder="输入会议标题" onChange={(event) => setTitle(event.target.value)} />
+                </Field>
                 <Field label="主持人">
                   <HostAccountInput users={users} value={hostUserId} onChange={setHostUserId} className="create-meeting-input h-12 bg-panel text-[15px]" />
                 </Field>
                 <Field label="人数上限">
-                  <input
-                    className={createInputClass}
-                    value={maxParticipants}
-                    inputMode="numeric"
-                    maxLength={3}
-                    placeholder="50"
-                    aria-label="人数上限，2 到 500 人"
-                    onChange={(event) => setMaxParticipants(event.target.value.replace(/[^\d]/g, ''))}
-                  />
+                  <input className={createInputClass} value={maxParticipants} inputMode="numeric" maxLength={3} placeholder="50" aria-label="人数上限，2 到 500 人" onChange={(event) => setMaxParticipants(event.target.value.replace(/[^\d]/g, ''))} />
                 </Field>
               </div>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className={`grid gap-4 sm:grid-cols-2 ${recurrence !== 'none' ? 'xl:grid-cols-5' : 'xl:grid-cols-4'}`}>
                 <Field label="开始时间"><input className={createInputClass} type="datetime-local" value={scheduledStart} onChange={(event) => { setScheduledStart(event.target.value); if (scheduledEnd <= event.target.value) setScheduledEnd(addMinutesToLocal(event.target.value, 60)); }} /></Field>
-                <Field label="结束时间" hint="仅作日程参考，不会自动关闭"><input className={createInputClass} type="datetime-local" min={scheduledStart} value={scheduledEnd} onChange={(event) => setScheduledEnd(event.target.value)} /></Field>
+                <Field label="结束时间" hint="不会自动关闭"><input className={createInputClass} type="datetime-local" min={scheduledStart} value={scheduledEnd} onChange={(event) => setScheduledEnd(event.target.value)} /></Field>
                 <Field label="重复"><select className={createInputClass} value={recurrence} onChange={(event) => setRecurrence(event.target.value as Meeting['recurrence'])}><option value="none">单次会议</option><option value="weekly">每周同日</option><option value="monthly">每月同日</option></select></Field>
-                {recurrence !== 'none' ? <Field label="周期结束日期"><input className={createInputClass} type="date" min={scheduledStart.slice(0, 10)} value={recurrenceUntil} onChange={(event) => setRecurrenceUntil(event.target.value)} /></Field> : <Field label="会议提醒"><select className={createInputClass} value={reminderMinutes} onChange={(event) => setReminderMinutes(Number(event.target.value))}><option value={0}>开始时</option><option value={5}>提前 5 分钟</option><option value={15}>提前 15 分钟</option><option value={30}>提前 30 分钟</option><option value={60}>提前 1 小时</option><option value={1440}>提前 1 天</option></select></Field>}
+                {recurrence !== 'none' ? <Field label="周期结束日期"><input className={createInputClass} type="date" min={scheduledStart.slice(0, 10)} value={recurrenceUntil} onChange={(event) => setRecurrenceUntil(event.target.value)} /></Field> : null}
+                <Field label="会议提醒" hint={recurrence !== 'none' ? '每场生效' : undefined}><select className={createInputClass} value={reminderMinutes} onChange={(event) => setReminderMinutes(Number(event.target.value))}><option value={0}>开始时</option><option value={5}>提前 5 分钟</option><option value={15}>提前 15 分钟</option><option value={30}>提前 30 分钟</option><option value={60}>提前 1 小时</option><option value={1440}>提前 1 天</option></select></Field>
               </div>
-              {recurrence !== 'none' ? <Field label="会议提醒" hint="每个独立场次均按此时间提醒"><select className={createInputClass} value={reminderMinutes} onChange={(event) => setReminderMinutes(Number(event.target.value))}><option value={0}>开始时</option><option value={5}>提前 5 分钟</option><option value={15}>提前 15 分钟</option><option value={30}>提前 30 分钟</option><option value={60}>提前 1 小时</option><option value={1440}>提前 1 天</option></select></Field> : null}
               <Field label="会议说明" hint={`${description.length}/2000`}>
                 <textarea
-                  className={`${inputClass} h-24 resize-none bg-panel py-3 text-[15px] leading-6`}
+                  className={`${inputClass} h-20 resize-none bg-panel py-3 text-[15px] leading-6`}
                   value={description}
                   maxLength={2000}
                   placeholder="输入会议议程或其他说明（选填）"
@@ -231,22 +225,21 @@ export default function DashboardPage() {
                 />
               </Field>
               <Field label="内部参会人" hint={`${participantUserIds.length} 人已选`}>
-                <div className="max-h-40 overflow-y-auto rounded-xl border border-line bg-panel p-2">
-                  {users.map((account) => <label key={account.id} className="flex min-h-10 cursor-pointer items-center gap-3 rounded-lg px-2 hover:bg-panel-2"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={participantUserIds.includes(account.id)} onChange={() => setParticipantUserIds((current) => current.includes(account.id) ? current.filter((id) => id !== account.id) : [...current, account.id])} /><span className="min-w-0 flex-1 truncate text-sm text-ink">{account.display_name}</span><span className="truncate text-xs text-ink-faint">{account.email || `@${account.username}`}</span></label>)}
-                </div>
+                <ParticipantPicker users={users} value={participantUserIds} onChange={setParticipantUserIds} />
               </Field>
-              <Field label="外部参会邮箱" hint="将发送会议邀请邮件">
-                <div className="flex gap-2"><input className={createInputClass} type="email" value={externalEmail} placeholder="guest@example.com" onChange={(event) => setExternalEmail(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addExternalEmail(); } }} /><Button variant="subtle" size="md" onClick={addExternalEmail}>添加</Button></div>
-                {externalEmails.length ? <div className="mt-2 flex flex-wrap gap-2">{externalEmails.map((email) => <span key={email} className="inline-flex items-center gap-1 rounded-lg bg-panel-2 px-2.5 py-1.5 text-xs text-ink-dim">{email}<button type="button" aria-label={`移除 ${email}`} className="cursor-pointer rounded p-0.5 hover:text-danger-soft" onClick={() => setExternalEmails((current) => current.filter((item) => item !== email))}><X aria-hidden="true" className="h-3.5 w-3.5" /></button></span>)}</div> : null}
+              <Field label="外部参会邮箱" hint="回车或逗号确认">
+                <div className="flex min-h-12 flex-wrap items-center gap-1.5 rounded-xl border border-line bg-panel px-2 py-1.5 transition focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/15">
+                  {externalEmails.map((email) => <span key={email} className="inline-flex h-8 items-center gap-0.5 rounded-lg bg-panel-2 pl-2.5 pr-1 text-xs text-ink-dim">{email}<button type="button" aria-label={`移除 ${email}`} className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md hover:bg-danger/10 hover:text-danger-soft" onClick={() => setExternalEmails((current) => current.filter((item) => item !== email))}><X aria-hidden="true" className="h-3.5 w-3.5" /></button></span>)}
+                  <input className="h-9 min-w-[220px] flex-1 bg-transparent px-1 text-[15px] text-ink outline-none placeholder:text-ink-faint" type="email" multiple value={externalEmail} placeholder={externalEmails.length ? '继续输入邮箱' : 'guest@example.com，client@example.com'} onChange={(event) => changeExternalEmail(event.target.value)} onBlur={() => { if (externalEmail.trim()) addExternalEmail(); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); if (externalEmail.trim()) addExternalEmail(); } }} />
+                </div>
               </Field>
             </div>
             <div className="flex flex-col gap-3 rounded-xl bg-panel-2/35 p-3.5">
-              <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-1">
+              <div className="grid gap-3 md:grid-cols-4 xl:grid-cols-2">
                 <MeetingSwitch label="会议密码" checked={passwordRequired} onChange={() => setPasswordRequired((current) => !current)} />
-                <MeetingSwitch label="屏幕共享" checked={screenShareEnabled} onChange={() => setScreenShareEnabled((current) => !current)} />
                 <MeetingSwitch label="自动录制" checked={recordingEnabled} onChange={() => setRecordingEnabled((current) => !current)} />
                 <MeetingSwitch label="邮件提醒" checked={emailReminder} onChange={() => setEmailReminder((current) => !current)} />
-                <MeetingSwitch label="客户端提醒" checked={desktopReminder} onChange={() => setDesktopReminder((current) => !current)} />
+                <MeetingSwitch label="应用提醒" checked={desktopReminder} onChange={() => setDesktopReminder((current) => !current)} />
               </div>
               <div className="mt-auto border-t border-line/70 pt-3">
                 <Button type="submit" variant="confirm" size="md" className="w-full" busy={creating}>{creating ? '创建中…' : '创建会议'}</Button>

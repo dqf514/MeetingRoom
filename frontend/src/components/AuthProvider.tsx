@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { changePassword as changePasswordRequest, getCurrentUser, login as loginRequest, loginWithEmail as emailLoginRequest, logout as logoutRequest } from '../api/endpoints';
+import { changePassword as changePasswordRequest, getCurrentUser, login as loginRequest, loginWithEmail as emailLoginRequest, logout as logoutRequest, updateProfile as updateProfileRequest } from '../api/endpoints';
 import type { LoginResponse, User } from '../api/types';
 import { clearAuthSession, getAuthSession, setAuthSession } from '../lib/storage';
 
@@ -13,6 +13,7 @@ type AuthContextValue = {
   loginWithEmail: (email: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  updateProfile: (profile: { display_name: string; email: string; phone: string }) => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -83,6 +84,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(next);
   }, [session]);
 
+  const updateProfile = useCallback(async (profile: { display_name: string; email: string; phone: string }) => {
+    if (!session) throw new Error('请先登录');
+    const user = await updateProfileRequest(session.token, profile);
+    const next = { ...session, user };
+    setAuthSession(next);
+    setSession(next);
+  }, [session]);
+
   const value = useMemo<AuthContextValue>(() => ({
     user: session?.user ?? null,
     token: session?.token ?? '',
@@ -91,7 +100,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loginWithEmail,
     logout,
     changePassword,
-  }), [session, loading, login, loginWithEmail, logout, changePassword]);
+    updateProfile,
+  }), [session, loading, login, loginWithEmail, logout, changePassword, updateProfile]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

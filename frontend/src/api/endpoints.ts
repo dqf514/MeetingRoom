@@ -65,6 +65,10 @@ export function changePassword(token: string, currentPassword: string, newPasswo
   });
 }
 
+export function updateProfile(token: string, payload: { display_name: string; email: string; phone: string }): Promise<User> {
+  return apiRequest<User>('/auth/profile', { method: 'PATCH', accessCode: token, body: payload });
+}
+
 export function listUsers(token: string): Promise<{ items: User[] }> {
   return apiRequest<{ items: User[] }>('/users', { accessCode: token });
 }

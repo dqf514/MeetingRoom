@@ -60,11 +60,35 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
     }
   }
 
-  const methodTabs = <div className="grid grid-cols-2 rounded-xl bg-panel-2 p-1" role="tablist" aria-label="登录方式">{(['account', 'email'] as const).map((item) => <button key={item} type="button" role="tab" aria-selected={method === item} className={`min-h-10 cursor-pointer rounded-lg text-sm font-medium ${method === item ? 'bg-panel text-link shadow-sm' : 'text-ink-dim hover:text-ink'}`} onClick={() => setMethod(item)}>{item === 'account' ? '账号登录' : '邮箱登录'}</button>)}</div>;
-  if (method === 'email') return <>{methodTabs}<EmailLoginForm onSuccess={onSuccess} /></>;
+  const methodTabs = (
+    <div className="mb-6 flex gap-6 border-b border-line/80" role="tablist" aria-label="登录方式">
+      {(['account', 'email'] as const).map((item) => (
+        <button
+          key={item}
+          type="button"
+          role="tab"
+          id={`login-method-${item}`}
+          aria-selected={method === item}
+          aria-controls={`login-panel-${item}`}
+          tabIndex={method === item ? 0 : -1}
+          className={`relative -mb-px min-h-11 cursor-pointer px-0.5 text-sm outline-none transition-colors after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:content-[''] focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-focus ${method === item ? 'font-semibold text-link after:bg-confirm' : 'font-medium text-ink-dim after:bg-transparent hover:text-ink'}`}
+          onClick={() => setMethod(item)}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            const next = method === 'account' ? 'email' : 'account';
+            setMethod(next);
+            document.getElementById(`login-method-${next}`)?.focus();
+          }}
+        >{item === 'account' ? '账号登录' : '邮箱登录'}</button>
+      ))}
+    </div>
+  );
+  if (method === 'email') return <>{methodTabs}<div role="tabpanel" id="login-panel-email" aria-labelledby="login-method-email"><EmailLoginForm onSuccess={onSuccess} /></div></>;
 
   return (
     <>{methodTabs}
+    <div role="tabpanel" id="login-panel-account" aria-labelledby="login-method-account">
     <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
       <Heading className="sr-only">登录</Heading>
       <Field label="用户名">
@@ -138,6 +162,7 @@ export function LoginForm({ onSuccess, heading = 'h1' }: { onSuccess?: () => voi
         {busy ? '登录中…' : '登录'}
       </Button>
     </form>
+    </div>
     </>
   );
 }

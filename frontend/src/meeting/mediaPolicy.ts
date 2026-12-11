@@ -52,7 +52,7 @@ export function getMeetingRoomOptions(policy: MediaPolicy): RoomOptions {
     dynacast: true,
     disconnectOnPageLeave: true,
     stopLocalTrackOnUnpublish: true,
-    singlePeerConnection: true,
+    singlePeerConnection: false,
     audioCaptureDefaults: {
       echoCancellation: true,
       noiseSuppression: true,

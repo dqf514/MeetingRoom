@@ -53,6 +53,7 @@ export type JoinResponse = {
   meeting: Meeting;
   participant: { identity: string; display_name: string; role: 'host' | 'participant' };
   host_token?: string | null;
+  meeting_password: string;
 };
 
 export type ParticipantTrack = { sid: string; source: string; kind: string; muted: boolean };
