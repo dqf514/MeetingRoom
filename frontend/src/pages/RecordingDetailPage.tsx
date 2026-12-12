@@ -29,13 +29,14 @@ export default function RecordingDetailPage() {
   const routeHostToken = (location.state as { hostToken?: string } | null)?.hostToken ?? '';
   const [recording, setRecording] = useState<Recording | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [generating, setGenerating] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (initial = false) => {
     if (!id) return;
     const hostToken = routeHostToken || getDefaultHostToken();
     if (!accessCode && !hostToken) {
@@ -43,19 +44,23 @@ export default function RecordingDetailPage() {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (initial) setLoading(true);
+    else setRefreshing(true);
     setError('');
     try {
-      setRecording(await getRecording(id, hostToken, accessCode));
+      const next = await getRecording(id, hostToken, accessCode);
+      setRecording((current) => current?.id === next.id && current.download_url && next.download_url ? { ...next, download_url: current.download_url } : next);
+      setError('');
     } catch (requestError) {
       setError(describeError(requestError));
     } finally {
-      setLoading(false);
+      if (initial) setLoading(false);
+      setRefreshing(false);
     }
   }, [id, accessCode, routeHostToken]);
 
   useEffect(() => {
-    void load();
+    void load(true);
   }, [load]);
 
   useEffect(() => {
@@ -130,7 +135,7 @@ export default function RecordingDetailPage() {
             <FileVideo aria-hidden="true" className="h-10 w-10 text-ink-faint" />
             <p className="font-medium text-ink">{active ? '录制仍在进行中' : '当前没有可播放的文件'}</p>
             <p className="max-w-md text-sm leading-6 text-ink-dim">{active ? '录制完成并生成文件后即可在这里回放。' : recording.error || '文件尚未生成或暂时不可用，请稍后刷新。'}</p>
-            <Button variant="subtle" onClick={() => void load()}>刷新状态</Button>
+            <Button variant="subtle" busy={refreshing} onClick={() => void load()}>刷新状态</Button>
           </div>
         )}
       </Panel>
@@ -150,7 +155,7 @@ export default function RecordingDetailPage() {
 
       {recording.status === 'completed' || recording.ai_status !== 'idle' || recording.transcript || recording.summary ? (
         <Panel title={<span className="inline-flex items-center gap-2"><Sparkles aria-hidden="true" className="h-4 w-4 text-link" />AI 会议纪要</span>} description="整合压缩音频、会议截图、聊天与参会人时间线；发言人归属请人工复核" actions={<div className="flex flex-wrap gap-2">{recording.summary ? <Button variant="confirm" size="sm" icon={<FileText aria-hidden="true" className="h-4 w-4" />} onClick={() => navigate(`/recordings/${recording.id}/minutes`, { state: { hostToken: routeHostToken } })}>查看AI总结</Button> : null}{recording.status === 'completed' && recording.ai_status !== 'processing' ? <Button variant="subtle" size="sm" busy={generating} icon={<Sparkles aria-hidden="true" className="h-4 w-4" />} onClick={() => void generateAI()}>{recording.ai_status === 'failed' ? '重试' : recording.summary || recording.transcript ? '重新生成' : '生成纪要'}</Button> : null}</div>}>
-          {recording.ai_status === 'processing' ? <div className="flex items-center gap-3 rounded-xl border border-confirm/20 bg-confirm/5 p-4"><Sparkles aria-hidden="true" className="h-5 w-5 shrink-0 animate-pulse text-link" /><div><p className="text-sm font-medium text-ink">{AI_STAGE_LABELS[recording.ai_stage] || '正在准备 AI 处理'}</p><p className="mt-1 text-xs leading-5 text-ink-dim">长录像会分段处理，页面每 5 秒自动更新，可稍后回来查看。</p></div></div> : null}
+          {recording.ai_status === 'processing' ? <div aria-live="polite" className="flex items-center gap-3 rounded-xl border border-confirm/20 bg-confirm/5 p-4"><Sparkles aria-hidden="true" className="h-5 w-5 shrink-0 animate-pulse text-link" /><div><p className="text-sm font-medium text-ink">{AI_STAGE_LABELS[recording.ai_stage] || '正在准备 AI 处理'}</p><p className="mt-1 text-xs leading-5 text-ink-dim">长录像会分段处理，页面每 5 秒自动更新，可稍后回来查看。</p></div></div> : null}
           {recording.ai_status === 'failed' ? <div className="rounded-xl border border-danger/30 bg-danger/5 p-4"><p className="mb-2 text-sm font-medium text-ink">AI 处理失败，可点击右上角“重试”</p><div title={recording.ai_error || undefined}><ErrorText>{recording.ai_error || 'AI 处理失败，可稍后重试'}</ErrorText></div></div> : null}
           {recording.ai_status === 'completed' ? <div className="mb-4 flex flex-wrap gap-2"><Badge tone="info">{recording.ai_metadata.participant_count || 0} 位参会人</Badge><Badge tone="info">{recording.ai_metadata.screenshots_used || 0} / {recording.ai_metadata.screenshot_count || 0} 张截图</Badge>{recording.ai_metadata.audio_chunks ? <Badge tone="muted">{recording.ai_metadata.audio_chunks} 段 {recording.ai_metadata.audio_format?.toUpperCase()} 音频</Badge> : null}<Badge tone={recording.ai_metadata.vision_used ? 'ok' : 'muted'}>{recording.ai_metadata.vision_used ? '已完成图像分析' : '文字纪要'}</Badge></div> : null}
           {recording.ai_metadata.warnings?.length ? <div className="mb-4 rounded-xl border border-line bg-panel-2/50 p-3 text-xs leading-5 text-ink-dim">{recording.ai_metadata.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div> : null}
