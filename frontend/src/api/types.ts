@@ -225,6 +225,10 @@ export type AIModel = {
   model: string;
   enabled: boolean;
   supports_vision: boolean;
+  supports_transcription: boolean;
+  stt_path: string;
+  stt_model: string;
+  max_audio_seconds: number;
   api_key_configured: boolean;
   default_minutes: boolean;
   default_transcription: boolean;
@@ -241,6 +245,10 @@ export type AIModelInput = {
   model: string;
   enabled: boolean;
   supports_vision: boolean;
+  supports_transcription: boolean;
+  stt_path: string;
+  stt_model: string;
+  max_audio_seconds: number;
   default_minutes: boolean;
   default_transcription: boolean;
   default_assistant: boolean;

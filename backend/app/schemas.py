@@ -352,7 +352,13 @@ class MeetingReminderListOut(BaseModel):
 class AIModelConnectionRequest(BaseModel):
     base_url: str = Field(min_length=8, max_length=512)
     api_key: str | None = Field(default=None, max_length=512)
+    provider: str = Field(default="custom", max_length=32)
     model: str | None = Field(default=None, max_length=128)
+    stt_path: str = Field(default="", max_length=128)
+    stt_model: str = Field(default="", max_length=128)
+    max_audio_seconds: int = Field(default=0, ge=0, le=3600)
+    supports_transcription: bool = False
+    purpose: Literal["chat", "transcription"] = "chat"
     model_id: str | None = Field(default=None, max_length=32)
 
 
@@ -368,6 +374,10 @@ class AIModelCreate(BaseModel):
     model: str = Field(min_length=1, max_length=128)
     enabled: bool = True
     supports_vision: bool = False
+    supports_transcription: bool = False
+    stt_path: str = Field(default="", max_length=128)
+    stt_model: str = Field(default="", max_length=128)
+    max_audio_seconds: int = Field(default=0, ge=0, le=3600)
     default_minutes: bool = False
     default_transcription: bool = False
     default_assistant: bool = False
@@ -381,6 +391,10 @@ class AIModelPatch(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=128)
     enabled: bool | None = None
     supports_vision: bool | None = None
+    supports_transcription: bool | None = None
+    stt_path: str | None = Field(default=None, max_length=128)
+    stt_model: str | None = Field(default=None, max_length=128)
+    max_audio_seconds: int | None = Field(default=None, ge=0, le=3600)
     default_minutes: bool | None = None
     default_transcription: bool | None = None
     default_assistant: bool | None = None
@@ -394,6 +408,10 @@ class AIModelOut(BaseModel):
     model: str
     enabled: bool
     supports_vision: bool
+    supports_transcription: bool
+    stt_path: str
+    stt_model: str
+    max_audio_seconds: int
     api_key_configured: bool
     default_minutes: bool
     default_transcription: bool

@@ -103,6 +103,10 @@ def apply_schema_updates() -> None:
         },
         "ai_models": {
             "supports_vision": "BOOLEAN DEFAULT 0",
+            "supports_transcription": "BOOLEAN DEFAULT 0",
+            "stt_path": "VARCHAR(128) DEFAULT ''",
+            "stt_model": "VARCHAR(128) DEFAULT ''",
+            "max_audio_seconds": "INTEGER DEFAULT 0",
         },
     }
     with engine.begin() as connection:

@@ -1,16 +1,20 @@
 import asyncio
 import base64
+import io
 import json
 import logging
+import mimetypes
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import time
+import wave
 
 import httpx
 
 from . import storage
+from .ai_providers import max_audio_seconds, provider_adapter, supports_transcription, transcription_options
 from .db import SessionLocal
 from .errors import AppError
 from .models import AIModel, AIUsage, ChatMessage, Meeting, MeetingActivity, ParticipantSession, Recording, SystemSetting
@@ -47,14 +51,19 @@ def _url(config: SystemSetting | AIModel, path: str) -> str:
     return f"{base}/{path.lstrip('/')}"
 
 
-def _response_detail(response: httpx.Response) -> str:
+def _response_detail(response: httpx.Response, url: str = "") -> str:
+    body = response.text
     try:
         data = response.json()
-        if isinstance(data, dict) and isinstance(data.get("error"), dict):
-            return str(data["error"].get("message", response.text))[:500]
+        if isinstance(data, dict):
+            if isinstance(data.get("error"), dict):
+                body = str(data["error"].get("message") or data["error"].get("type") or response.text)
+            elif data.get("message"):
+                body = str(data["message"])
     except ValueError:
         pass
-    return response.text[:500] or f"HTTP {response.status_code}"
+    context = f"HTTP {response.status_code}" + (f" {url}" if url else "")
+    return f"{context}: {body[:400]}"[:500]
 
 
 def _chat(config: SystemSetting | AIModel, messages: list[dict], max_tokens: int | None = None) -> tuple[dict, int]:
@@ -62,11 +71,15 @@ def _chat(config: SystemSetting | AIModel, messages: list[dict], max_tokens: int
     if max_tokens is not None:
         body["max_tokens"] = max_tokens
     started = time.perf_counter()
-    with httpx.Client(timeout=httpx.Timeout(90.0, connect=10.0)) as client:
-        response = client.post(_url(config, "chat/completions"), headers=_headers(config), json=body)
+    url = _url(config, provider_adapter(getattr(config, "provider", "custom"), _base_url(config)).chat_path)
+    try:
+        with httpx.Client(timeout=httpx.Timeout(90.0, connect=10.0)) as client:
+            response = client.post(url, headers=_headers(config), json=body)
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"POST {url} 请求失败: {exc}") from exc
     latency = round((time.perf_counter() - started) * 1000)
     if response.is_error:
-        raise RuntimeError(_response_detail(response))
+        raise RuntimeError(_response_detail(response, url))
     return response.json(), latency
 
 
@@ -81,23 +94,40 @@ def test_ai_connection(settings: SystemSetting) -> str:
         raise AppError("ai_test_failed", f"无法连接 AI 服务：{str(exc)[:300]}", 502) from exc
 
 
-def test_model_connection(model: AIModel) -> tuple[str, dict, int]:
+def test_model_connection(model: AIModel, purpose: str = "chat") -> tuple[str, dict, int]:
     try:
+        if purpose == "transcription":
+            buffer = io.BytesIO()
+            with wave.open(buffer, "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(16000)
+                wav.writeframes(b"\x00\x00" * 16000)
+            with tempfile.TemporaryDirectory(prefix="meetingroom-stt-test-") as directory:
+                path = Path(directory) / "silence.wav"
+                path.write_bytes(buffer.getvalue())
+                result = _transcribe(model, str(path))
+            request = result["_request"]
+            detail = f"转录连接成功：POST {request['url']} → HTTP {request['status']}（{request['latency_ms']} ms）"
+            return detail, result, request["latency_ms"]
         data, latency = _chat(model, [{"role": "user", "content": "Reply with OK only."}], 8)
         content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
-        return f"连接成功，模型 {model.model} 返回：{str(content)[:80]}", data, latency
+        url = _url(model, provider_adapter(model.provider, model.base_url).chat_path)
+        return f"连接成功：POST {url} → HTTP 200（{latency} ms），模型 {model.model} 返回：{str(content)[:80]}", data, latency
     except AppError:
         raise
     except Exception as exc:
-        raise AppError("ai_test_failed", f"无法连接 AI 服务：{str(exc)[:300]}", 502) from exc
+        label = "语音转录" if purpose == "transcription" else "AI 对话"
+        raise AppError("ai_test_failed", f"{label}连接失败：{str(exc)[:400]}", 502) from exc
 
 
 def discover_models(config: AIModel) -> list[str]:
     try:
+        url = _url(config, provider_adapter(config.provider, config.base_url).models_list_path or "models")
         with httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0)) as client:
-            response = client.get(_url(config, "models"), headers={**_headers(config), "Accept": "application/json"})
+            response = client.get(url, headers={**_headers(config), "Accept": "application/json"})
         if response.is_error:
-            raise RuntimeError(_response_detail(response))
+            raise RuntimeError(_response_detail(response, url))
         payload = response.json()
         entries = payload.get("data", payload.get("models", [])) if isinstance(payload, dict) else payload
         if not isinstance(entries, list):
@@ -127,6 +157,7 @@ def ensure_legacy_models(db, tenant_id: str) -> None:
             base_url=settings.ai_base_url,
             api_key_enc=settings.ai_api_key_enc,
             model=settings.ai_model,
+            supports_vision=False,
             default_minutes=True,
             default_assistant=True,
         ),
@@ -137,6 +168,8 @@ def ensure_legacy_models(db, tenant_id: str) -> None:
             base_url=settings.ai_base_url,
             api_key_enc=settings.ai_api_key_enc,
             model=settings.ai_transcription_model,
+            stt_model=settings.ai_transcription_model,
+            supports_transcription=True,
             default_transcription=True,
         ),
     ])
@@ -152,6 +185,12 @@ def resolve_model(db, tenant_id: str, purpose: str) -> AIModel:
     if model is None:
         label = {"minutes": "会议纪要", "transcription": "语音转录", "assistant": "AI 助手"}[purpose]
         raise AppError("ai_model_not_configured", f"请先在 AI 模型管理中设置{label}的默认模型", 422)
+    if purpose == "transcription":
+        adapter, path, stt_model = transcription_options(model)
+        if not path or not supports_transcription(model):
+            raise AppError("ai_provider_no_stt", "该服务商未启用语音转录，请配置支持转录的模型、端点和转录模型标识", 422)
+        if not stt_model:
+            raise AppError("ai_stt_model_required", "请填写语音转录模型标识", 422)
     return model
 
 
@@ -163,7 +202,7 @@ def _record_usage(db, config: AIModel, purpose: str, status: str, latency_ms: in
     db.add(AIUsage(
         tenant_id=config.tenant_id,
         model_id=config.id,
-        model_name=config.model,
+        model_name=transcription_options(config)[2] if purpose == "transcription" else config.model,
         purpose=purpose,
         recording_id=recording_id,
         status=status,
@@ -175,7 +214,7 @@ def _record_usage(db, config: AIModel, purpose: str, status: str, latency_ms: in
     ))
 
 
-AUDIO_CHUNK_SECONDS = 20 * 60
+AUDIO_CHUNK_SECONDS = 480
 MAX_SCREENSHOTS = 6
 
 
@@ -184,12 +223,12 @@ def _timestamp(seconds: float) -> str:
     return f"{total // 3600:02d}:{total % 3600 // 60:02d}:{total % 60:02d}"
 
 
-def _extract_audio(source_path: str, directory: Path) -> tuple[list[str], list[str]]:
+def _extract_audio(source_path: str, directory: Path, chunk_seconds: int = AUDIO_CHUNK_SECONDS) -> tuple[list[str], list[str]]:
     output_pattern = str(directory / "audio_%03d.mp3")
     command = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", source_path,
         "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k",
-        "-f", "segment", "-segment_time", str(AUDIO_CHUNK_SECONDS), "-reset_timestamps", "1", output_pattern,
+        "-f", "segment", "-segment_time", str(chunk_seconds), "-reset_timestamps", "1", output_pattern,
     ]
     try:
         subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
@@ -204,18 +243,30 @@ def _extract_audio(source_path: str, directory: Path) -> tuple[list[str], list[s
 
 def _transcribe(config: AIModel, path: str, db=None, recording_id: str | None = None) -> dict:
     started = time.perf_counter()
+    adapter, stt_path, stt_model = transcription_options(config)
+    if not stt_path:
+        raise AppError("ai_provider_no_stt", "该服务商不提供兼容的语音转录接口", 422)
+    if not stt_model:
+        raise AppError("ai_stt_model_required", "请填写语音转录模型标识", 422)
+    url = _url(config, stt_path)
     try:
-        mime_type = "audio/mpeg" if path.lower().endswith(".mp3") else "video/mp4"
+        size = os.path.getsize(path)
+        if size > adapter.max_audio_bytes:
+            raise AppError("ai_audio_too_large", f"音频分片为 {size} 字节，超过服务商单次上限 {adapter.max_audio_bytes} 字节", 422)
+        form = {"model": stt_model, "response_format": "verbose_json"}
+        if adapter.send_openai_stt_extras:
+            form["timestamp_granularities[]"] = "segment"
+        mime_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
         with open(path, "rb") as media, httpx.Client(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
             response = client.post(
-                _url(config, "audio/transcriptions"),
+                url,
                 headers=_headers(config),
-                data={"model": config.model, "response_format": "verbose_json", "timestamp_granularities[]": "segment"},
+                data=form,
                 files={"file": (os.path.basename(path), media, mime_type)},
             )
         latency = round((time.perf_counter() - started) * 1000)
         if response.is_error:
-            raise RuntimeError(_response_detail(response))
+            raise RuntimeError(_response_detail(response, url))
         content_type = response.headers.get("content-type", "")
         data = response.json() if "json" in content_type else {}
         text = str(data.get("text", "")).strip() if data else response.text.strip()
@@ -230,29 +281,42 @@ def _transcribe(config: AIModel, path: str, db=None, recording_id: str | None = 
                 continue
             segment_text = str(item.get("text", "")).strip()
             if segment_text:
-                segments.append({"start": start, "end": end, "text": segment_text})
+                segment = {"start": start, "end": end, "text": segment_text}
+                speaker = str(item.get("speaker") or "").strip()
+                if speaker:
+                    segment["speaker"] = speaker
+                segments.append(segment)
         if not text:
             text = "\n".join(item["text"] for item in segments)
         if db is not None:
             _record_usage(db, config, "transcription", "success", latency, data, recording_id=recording_id)
-        return {"text": text, "segments": segments}
+        return {"text": text, "segments": segments, "_request": {"url": url, "status": response.status_code, "latency_ms": latency}}
+    except httpx.HTTPError as exc:
+        error = RuntimeError(f"POST {url} 请求失败: {exc}")
+        if db is not None:
+            _record_usage(db, config, "transcription", "failed", round((time.perf_counter() - started) * 1000), error=str(error), recording_id=recording_id)
+        raise error from exc
     except Exception as exc:
         if db is not None:
             _record_usage(db, config, "transcription", "failed", round((time.perf_counter() - started) * 1000), error=str(exc), recording_id=recording_id)
         raise
 
 
-def _transcribe_media(config: AIModel, paths: list[str], db, recording_id: str) -> tuple[str, list[dict]]:
+def _transcribe_media(config: AIModel, paths: list[str], db, recording_id: str, chunk_seconds: int | None = None) -> tuple[str, list[dict]]:
     segments = []
     plain_parts = []
+    offset_seconds = chunk_seconds or max_audio_seconds(config)
     for index, path in enumerate(paths):
         result = _transcribe(config, path, db, recording_id)
-        offset = index * AUDIO_CHUNK_SECONDS
+        offset = index * offset_seconds
         plain_parts.append(result["text"])
         for item in result["segments"]:
             segments.append({**item, "start": item["start"] + offset, "end": item["end"] + offset})
     if segments:
-        text = "\n".join(f"[{_timestamp(item['start'])} - {_timestamp(item['end'])}] {item['text']}" for item in segments)
+        text = "\n".join(
+            f"[{_timestamp(item['start'])} - {_timestamp(item['end'])}] {item.get('speaker') + ': ' if item.get('speaker') else ''}{item['text']}"
+            for item in segments
+        )
     else:
         text = "\n".join(part for part in plain_parts if part).strip()
     return text, segments
@@ -265,8 +329,8 @@ def _summarize(config: AIModel, content: str, db=None, recording_id: str | None 
         "4. 风险与待确认事项；5. 投票与签到结果（如有）。\n"
         "综合会议信息、参会人时间线、聊天与协作活动、带时间戳的语音转录，以及随附的共享画面/白板截图。"
         "截图只用于理解文档、幻灯片和标记内容，不得根据人脸推断身份。\n"
-        "语音转录不包含可靠的声纹分离。只有自我介绍、明确称呼或聊天等文字证据能够确认时，才使用参会人真实姓名；"
-        "其余使用“发言人 1”“发言人 2”或“未知发言人”，并注明归属待复核。不得根据参会名单猜测声音身份，"
+        "转录中的 S1、S2 等标签只是服务商的说话人聚类结果，不是实名或可靠声纹。只有自我介绍、明确称呼或聊天等文字证据能够确认时，才使用参会人真实姓名；"
+        "其余保留原说话人标签或使用“未知发言人”，并注明归属待复核。不得根据参会名单猜测声音身份，"
         "也不要编造资料中不存在的人名、决定、行动项或日期。\n\n"
         f"会议资料：\n{content[:60000]}"
     )
@@ -413,19 +477,21 @@ def process_recording_ai(recording_id: str, force: bool = False) -> None:
             with tempfile.TemporaryDirectory(prefix="meetingroom-ai-") as temporary_directory:
                 directory = Path(temporary_directory)
                 if settings.transcription_enabled and (force or not recording.transcript):
+                    model = resolve_model(db, recording.tenant_id, "transcription")
+                    chunk_seconds = max_audio_seconds(model)
                     recording.ai_stage = "extracting"
                     db.commit()
                     source = directory / "recording.mp4"
                     storage.download_file(recording.object_key, str(source))
-                    audio_paths, warnings = _extract_audio(str(source), directory)
+                    audio_paths, warnings = _extract_audio(str(source), directory, chunk_seconds)
                     metadata["warnings"].extend(warnings)
                     metadata["audio_format"] = "mp3" if audio_paths[0].endswith(".mp3") else "mp4"
                     metadata["audio_chunks"] = len(audio_paths)
+                    metadata["audio_chunk_seconds"] = chunk_seconds
                     recording.ai_metadata = dict(metadata)
                     recording.ai_stage = "transcribing"
                     db.commit()
-                    model = resolve_model(db, recording.tenant_id, "transcription")
-                    recording.transcript, recording.transcript_segments = _transcribe_media(model, audio_paths, db, recording.id)
+                    recording.transcript, recording.transcript_segments = _transcribe_media(model, audio_paths, db, recording.id, chunk_seconds)
                     db.commit()
                 elif recording.transcript:
                     metadata["audio_format"] = "cached"
@@ -459,7 +525,7 @@ def process_recording_ai(recording_id: str, force: bool = False) -> None:
             recording.ai_metadata = dict(metadata)
             recording.ai_status = "failed"
             recording.ai_stage = "failed"
-            recording.ai_error = str(exc)[:500]
+            recording.ai_error = str(exc)[:1000]
             db.commit()
             logger.warning("AI 会议内容处理失败: %s, %s", recording_id, exc)
 

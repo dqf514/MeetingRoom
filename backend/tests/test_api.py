@@ -7,8 +7,10 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import httpx
+import pytest
 
-from app.ai_service import _extract_audio, _meeting_context, _meeting_screenshots, _summarize, _transcribe, discover_models, process_recording_ai
+from app.ai_providers import max_audio_seconds
+from app.ai_service import _extract_audio, _meeting_context, _meeting_screenshots, _summarize, _transcribe, discover_models, process_recording_ai, test_model_connection as check_model_connection
 from app.db import SessionLocal
 from app.maintenance import close_empty_meetings, purge_deleted_recordings
 from app.models import AIModel, AIUsage, AuditLog, ChatMessage, Meeting, MeetingReminder, ParticipantSession, Recording, SystemSetting, utcnow
@@ -907,7 +909,7 @@ def test_audio_extraction_compresses_and_chunks_media(monkeypatch, tmp_path):
     assert len(paths) == 2 and all(path.endswith(".mp3") for path in paths)
     assert warnings == []
     assert "-ac" in commands[0] and "1" in commands[0]
-    assert "16000" in commands[0] and "1200" in commands[0]
+    assert "16000" in commands[0] and "480" in commands[0]
 
 
 def test_transcription_requests_segments_from_compressed_audio(monkeypatch, tmp_path):
@@ -937,7 +939,102 @@ def test_transcription_requests_segments_from_compressed_audio(monkeypatch, tmp_
     assert captured["data"]["timestamp_granularities[]"] == "segment"
     assert captured["files"]["file"][0] == "audio_000.mp3"
     assert captured["files"]["file"][2] == "audio/mpeg"
-    assert result == {"text": "你好", "segments": [{"start": 0.2, "end": 1.8, "text": "你好"}]}
+    assert result["text"] == "你好"
+    assert result["segments"] == [{"start": 0.2, "end": 1.8, "text": "你好"}]
+    assert result["_request"]["status"] == 200
+
+
+def test_legacy_custom_minimax_uses_native_stt_and_speaker_labels(monkeypatch, tmp_path):
+    media_path = tmp_path / "audio_000.mp3"
+    media_path.write_bytes(b"compressed-audio")
+    captured = {}
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def post(self, url, **kwargs):
+            captured["url"] = url
+            captured.update(kwargs)
+            return httpx.Response(200, json={"text": "开始录制", "segments": [{"start": 0.04, "end": 3.06, "speaker": "S1", "text": "开始录制"}]}, headers={"content-type": "application/json"})
+
+    monkeypatch.setattr("app.ai_service.httpx.Client", FakeClient)
+    monkeypatch.setattr("app.ai_service._api_key", lambda _config: "secret")
+    model = AIModel(
+        tenant_id="tenant",
+        name="旧版 MiniMax 配置",
+        provider="custom",
+        base_url="https://api.minimax.cn/v1",
+        model="MiniMax-M3.1-Flash",
+        default_minutes=True,
+        default_transcription=True,
+        max_audio_seconds=1200,
+    )
+    result = _transcribe(model, str(media_path))
+    assert captured["url"] == "https://api.minimax.cn/v1/speech_to_text"
+    assert captured["data"] == {"model": "asr-1.0", "response_format": "verbose_json"}
+    assert result["segments"][0]["speaker"] == "S1"
+    assert max_audio_seconds(model) == 480
+
+
+def test_transcription_error_contains_status_and_url(monkeypatch, tmp_path):
+    media_path = tmp_path / "audio_000.mp3"
+    media_path.write_bytes(b"compressed-audio")
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def post(self, _url, **_kwargs):
+            return httpx.Response(404, text="404 page not found")
+
+    monkeypatch.setattr("app.ai_service.httpx.Client", FakeClient)
+    monkeypatch.setattr("app.ai_service._api_key", lambda _config: "secret")
+    model = AIModel(tenant_id="tenant", name="转录", provider="openai", base_url="https://api.example.com/v1", model="gpt-4o-mini")
+    with pytest.raises(RuntimeError) as error:
+        _transcribe(model, str(media_path))
+    assert "HTTP 404 https://api.example.com/v1/audio/transcriptions: 404 page not found" in str(error.value)
+
+
+def test_transcription_connection_test_posts_silent_wav(monkeypatch):
+    captured = {}
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def post(self, url, **kwargs):
+            captured["url"] = url
+            captured.update(kwargs)
+            return httpx.Response(200, json={"text": "", "segments": []}, headers={"content-type": "application/json"})
+
+    monkeypatch.setattr("app.ai_service.httpx.Client", FakeClient)
+    monkeypatch.setattr("app.ai_service._api_key", lambda _config: "secret")
+    model = AIModel(tenant_id="tenant", name="MiniMax", provider="minimax", base_url="https://api.minimax.cn/v1", model="MiniMax-M3.1-Flash")
+    detail, _data, _latency = check_model_connection(model, "transcription")
+    assert captured["url"] == "https://api.minimax.cn/v1/speech_to_text"
+    assert captured["data"]["model"] == "asr-1.0"
+    assert captured["files"]["file"][0] == "silence.wav"
+    assert captured["files"]["file"][2] in {"audio/wav", "audio/x-wav"}
+    assert "HTTP 200" in detail and "/speech_to_text" in detail
 
 
 def test_audio_extraction_falls_back_to_original_media(monkeypatch, tmp_path):
@@ -1499,15 +1596,74 @@ def test_unsaved_model_discovery_and_connection_test(client, staff_headers, monk
     assert discovered_for[0].model == "connection-test"
 
     tested_for = []
-    monkeypatch.setattr("app.routers.ai.test_model_connection", lambda config: tested_for.append(config) or ("连接成功", {}, 10))
+    monkeypatch.setattr("app.routers.ai.test_model_connection", lambda config, purpose="chat": tested_for.append((config, purpose)) or ("连接成功", {}, 10))
     draft = client.post("/api/v1/ai/models/test", headers=staff_headers, json={"base_url": "https://api.example.com/v1", "api_key": "draft-secret", "model": "model-a"})
     assert draft.status_code == 200, draft.text
     existing = client.post("/api/v1/ai/models/test", headers=staff_headers, json={"base_url": "https://api.example.com/v1", "model": "model-b", "model_id": created.json()["id"]})
     assert existing.status_code == 200, existing.text
     with SessionLocal() as db:
         saved = db.get(AIModel, created.json()["id"])
-        assert tested_for[1].api_key_enc == saved.api_key_enc
+        assert tested_for[1][0].api_key_enc == saved.api_key_enc
+        assert tested_for[1][1] == "chat"
     assert client.post("/api/v1/ai/models/test", headers=staff_headers, json={"base_url": "https://api.example.com/v1", "api_key": "draft-secret"}).status_code == 422
+
+
+def test_transcription_capability_validation_and_unsaved_test(client, staff_headers, monkeypatch):
+    rejected = client.post("/api/v1/ai/models", headers=staff_headers, json={
+        "name": "不支持转录",
+        "provider": "deepseek",
+        "base_url": "https://api.deepseek.com/v1",
+        "api_key": "secret",
+        "model": "deepseek-chat",
+        "default_transcription": True,
+    })
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["code"] == "ai_provider_no_stt"
+
+    tested = []
+    monkeypatch.setattr("app.routers.ai.test_model_connection", lambda config, purpose: tested.append((config, purpose)) or ("转录连接成功", {}, 25))
+    response = client.post("/api/v1/ai/models/test", headers=staff_headers, json={
+        "provider": "minimax",
+        "base_url": "https://api.minimax.cn/v1",
+        "api_key": "secret",
+        "model": "MiniMax-M3.1-Flash",
+        "purpose": "transcription",
+    })
+    assert response.status_code == 200, response.text
+    assert tested[0][0].stt_model == ""
+    assert tested[0][0].supports_transcription is True
+    assert tested[0][1] == "transcription"
+    missing_stt_model = client.post("/api/v1/ai/models/test", headers=staff_headers, json={
+        "provider": "custom",
+        "base_url": "https://api.example.com/v1",
+        "api_key": "secret",
+        "model": "chat-model",
+        "purpose": "transcription",
+    })
+    assert missing_stt_model.status_code == 422
+    assert missing_stt_model.json()["error"]["code"] == "ai_stt_model_required"
+
+
+def test_saved_transcription_test_does_not_change_default_usage(client, staff_headers, monkeypatch):
+    created = client.post("/api/v1/ai/models", headers=staff_headers, json={
+        "name": "OpenAI",
+        "provider": "openai",
+        "base_url": "https://api.example.com/v1",
+        "api_key": "secret",
+        "model": "gpt-4o-mini",
+        "stt_model": "whisper-1",
+        "supports_transcription": True,
+    })
+    assert created.status_code == 201, created.text
+    model_id = created.json()["id"]
+    monkeypatch.setattr("app.routers.ai.test_model_connection", lambda model, purpose: ("转录连接成功", {}, 30))
+    tested = client.post(f"/api/v1/ai/models/{model_id}/test", headers=staff_headers, params={"purpose": "transcription"})
+    assert tested.status_code == 200, tested.text
+    with SessionLocal() as db:
+        assert db.get(AIModel, model_id).default_transcription is False
+        usage = db.query(AIUsage).filter(AIUsage.model_id == model_id).one()
+        assert usage.purpose == "test_transcription"
+        assert usage.model_name == "whisper-1"
 
 
 def test_multiple_ai_models_defaults_and_usage(client, staff_headers, monkeypatch):
@@ -1527,6 +1683,8 @@ def test_multiple_ai_models_defaults_and_usage(client, staff_headers, monkeypatc
         "base_url": "https://backup.example.com/v1",
         "api_key": "model-secret-two",
         "model": "backup-model",
+        "stt_model": "whisper-1",
+        "supports_transcription": True,
         "default_minutes": True,
         "default_transcription": True,
     })
@@ -1537,7 +1695,7 @@ def test_multiple_ai_models_defaults_and_usage(client, staff_headers, monkeypatc
     assert all("api_key" not in item and "api_key_enc" not in item for item in models)
     assert next(item for item in models if item["id"] == second.json()["id"])["default_transcription"] is True
 
-    monkeypatch.setattr("app.routers.ai.test_model_connection", lambda model: ("连接成功", {"usage": {"prompt_tokens": 8, "completion_tokens": 3, "total_tokens": 11}}, 125))
+    monkeypatch.setattr("app.routers.ai.test_model_connection", lambda model, purpose="chat": ("连接成功", {"usage": {"prompt_tokens": 8, "completion_tokens": 3, "total_tokens": 11}}, 125))
     tested = client.post(f"/api/v1/ai/models/{second.json()['id']}/test", headers=staff_headers)
     assert tested.status_code == 200, tested.text
     today = utcnow().date().isoformat()

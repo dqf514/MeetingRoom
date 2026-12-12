@@ -7,14 +7,15 @@ import { formatDateTime, formatNumber, todayISO } from '../lib/format';
 import { Badge, Button, ConfirmDialog, EmptyHint, ErrorText, Field, Modal, Panel, PasswordInput, inputClass, tableClass, tdClass, thClass } from './ui';
 
 const PROVIDERS = [
-  { value: 'openai', label: 'OpenAI', base: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-  { value: 'deepseek', label: 'DeepSeek', base: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-  { value: 'qwen', label: '通义千问', base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
-  { value: 'zhipu', label: '智谱 AI', base: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
-  { value: 'custom', label: 'OpenAI 兼容接口', base: '', model: '' },
+  { value: 'openai', label: 'OpenAI', base: 'https://api.openai.com/v1', model: 'gpt-4o-mini', sttModel: 'whisper-1', sttPath: 'audio/transcriptions', maxSeconds: 1200, supportsStt: true },
+  { value: 'minimax', label: 'MiniMax', base: 'https://api.minimax.cn/v1', model: 'MiniMax-M3.1-Flash', sttModel: 'asr-1.0', sttPath: 'speech_to_text', maxSeconds: 480, supportsStt: true },
+  { value: 'deepseek', label: 'DeepSeek', base: 'https://api.deepseek.com/v1', model: 'deepseek-chat', sttModel: '', sttPath: '', maxSeconds: 480, supportsStt: false },
+  { value: 'qwen', label: '通义千问', base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', sttModel: '', sttPath: '', maxSeconds: 480, supportsStt: false },
+  { value: 'zhipu', label: '智谱 AI', base: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash', sttModel: '', sttPath: '', maxSeconds: 480, supportsStt: false },
+  { value: 'custom', label: 'OpenAI 兼容接口', base: '', model: '', sttModel: '', sttPath: 'audio/transcriptions', maxSeconds: 480, supportsStt: true },
 ];
-const PURPOSE_LABELS: Record<string, string> = { minutes: '会议纪要', transcription: '语音转录', assistant: 'AI 助手', test: '连接测试' };
-const EMPTY_FORM: AIModelInput = { name: '', provider: 'openai', base_url: PROVIDERS[0].base, model: PROVIDERS[0].model, enabled: true, supports_vision: false, default_minutes: false, default_transcription: false, default_assistant: false };
+const PURPOSE_LABELS: Record<string, string> = { minutes: '会议纪要', transcription: '语音转录', assistant: 'AI 助手', test: '连接测试', test_transcription: '转录测试' };
+const EMPTY_FORM: AIModelInput = { name: '', provider: 'openai', base_url: PROVIDERS[0].base, model: PROVIDERS[0].model, enabled: true, supports_vision: false, supports_transcription: true, stt_path: PROVIDERS[0].sttPath, stt_model: PROVIDERS[0].sttModel, max_audio_seconds: 0, default_minutes: false, default_transcription: false, default_assistant: false };
 
 function settingsPayload(settings: SystemSettings) {
   return {
@@ -104,6 +105,10 @@ export function AIModelManagement({ token }: { token: string }) {
       model: model.model,
       enabled: model.enabled,
       supports_vision: model.supports_vision,
+      supports_transcription: model.supports_transcription,
+      stt_path: model.stt_path,
+      stt_model: model.stt_model,
+      max_audio_seconds: model.max_audio_seconds,
       default_minutes: model.default_minutes,
       default_transcription: model.default_transcription,
       default_assistant: model.default_assistant,
@@ -113,14 +118,20 @@ export function AIModelManagement({ token }: { token: string }) {
   function connectionPayload() {
     return {
       base_url: form.base_url.trim(),
+      provider: form.provider,
+      stt_path: form.stt_path.trim(),
+      stt_model: form.stt_model.trim(),
+      max_audio_seconds: form.max_audio_seconds,
+      supports_transcription: form.supports_transcription,
       ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
       ...(editing && editing !== 'new' ? { model_id: editing.id } : {}),
     };
   }
 
-  function validateConnection(requireModel: boolean) {
-    if (!form.base_url.trim() || (requireModel && !form.model.trim())) {
-      setError(requireModel ? '请填写接口地址和模型标识' : '请先填写接口地址');
+  function validateConnection(purpose: 'discovery' | 'chat' | 'transcription') {
+    const modelMissing = purpose === 'chat' ? !form.model.trim() : purpose === 'transcription' ? !form.stt_model.trim() : false;
+    if (!form.base_url.trim() || modelMissing) {
+      setError(purpose === 'discovery' ? '请先填写接口地址' : purpose === 'transcription' ? '请填写接口地址和转录模型标识' : '请填写接口地址和模型标识');
       return false;
     }
     if (editing === 'new' && !apiKey.trim()) {
@@ -137,7 +148,7 @@ export function AIModelManagement({ token }: { token: string }) {
   }
 
   async function detectModels() {
-    if (!validateConnection(false)) return;
+    if (!validateConnection('discovery')) return;
     setDiscovering(true);
     setError('');
     setDraftMessage('');
@@ -155,13 +166,13 @@ export function AIModelManagement({ token }: { token: string }) {
     }
   }
 
-  async function testDraft() {
-    if (!validateConnection(true)) return;
+  async function testDraft(purpose: 'chat' | 'transcription') {
+    if (!validateConnection(purpose)) return;
     setDraftTesting(true);
     setError('');
     setDraftMessage('');
     try {
-      const result = await testAIModelConnection(token, { ...connectionPayload(), model: form.model.trim() });
+      const result = await testAIModelConnection(token, { ...connectionPayload(), model: form.model.trim(), purpose });
       setDraftMessage(result.detail);
     } catch (requestError) {
       setError(describeError(requestError));
@@ -174,6 +185,10 @@ export function AIModelManagement({ token }: { token: string }) {
     event.preventDefault();
     if (!form.name.trim() || !form.base_url.trim() || !form.model.trim()) {
       setError('请完整填写模型名称、接口地址和模型标识');
+      return;
+    }
+    if (form.default_transcription && (!form.supports_transcription || !form.stt_model.trim())) {
+      setError('默认语音转录需要启用转录能力并填写转录模型标识');
       return;
     }
     if (editing === 'new' && !apiKey.trim()) {
@@ -210,12 +225,12 @@ export function AIModelManagement({ token }: { token: string }) {
     }
   }
 
-  async function test(model: AIModel) {
-    setTestingId(model.id);
+  async function test(model: AIModel, purpose: 'chat' | 'transcription') {
+    setTestingId(`${model.id}:${purpose}`);
     setError('');
     setMessage('');
     try {
-      const result = await testAIModel(token, model.id);
+      const result = await testAIModel(token, model.id, purpose);
       setMessage(result.detail);
     } catch (requestError) {
       setError(describeError(requestError));
@@ -241,6 +256,9 @@ export function AIModelManagement({ token }: { token: string }) {
     }
   }
 
+  const selectedProvider = PROVIDERS.find((item) => item.value === form.provider) ?? PROVIDERS[PROVIDERS.length - 1];
+  const transcriptionAvailable = selectedProvider.supportsStt && form.supports_transcription;
+
   return (
     <>
       <div className="flex w-fit gap-1 rounded-xl border border-line bg-panel p-1" role="tablist" aria-label="AI 管理视图">
@@ -260,8 +278,8 @@ export function AIModelManagement({ token }: { token: string }) {
         <Panel title="模型配置" description="每种用途使用一个默认模型；密钥加密保存在服务端，不会返回浏览器" actions={<Button variant="confirm" size="sm" icon={<Plus aria-hidden="true" className="h-4 w-4" />} onClick={() => openEditor('new')}>添加模型</Button>} bodyClassName="p-0">
           {!models.length ? <EmptyHint>尚未配置模型，请先添加会议纪要或语音转录模型</EmptyHint> : <div className="divide-y divide-line">{models.map((model) => <article key={model.id} className="flex flex-col gap-4 p-4 lg:flex-row lg:items-center">
             <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${model.enabled ? 'bg-confirm/10 text-link' : 'bg-panel-2 text-ink-faint'}`}><Sparkles aria-hidden="true" className="h-5 w-5" /></span>
-            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-ink">{model.name}</h3><Badge tone={model.enabled ? 'ok' : 'muted'}>{model.enabled ? '启用' : '停用'}</Badge>{model.supports_vision ? <Badge tone="muted">图像输入</Badge> : null}{(['default_minutes', 'default_transcription', 'default_assistant'] as const).filter((key) => model[key]).map((key) => <Badge key={key} tone="info">默认{PURPOSE_LABELS[key.replace('default_', '')]}</Badge>)}</div><p className="mt-1 truncate font-mono text-xs text-ink-dim">{model.model} · {model.base_url}</p></div>
-            <div className="flex flex-wrap gap-2"><Button variant="subtle" size="xs" busy={testingId === model.id} icon={<TestTube2 aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => void test(model)}>测试</Button><Button variant="subtle" size="xs" icon={<Pencil aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => openEditor(model)}>编辑</Button><Button variant="danger" size="xs" icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setDeleting(model)}>删除</Button></div>
+            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-ink">{model.name}</h3><Badge tone={model.enabled ? 'ok' : 'muted'}>{model.enabled ? '启用' : '停用'}</Badge>{model.supports_vision ? <Badge tone="muted">图像输入</Badge> : null}{(['default_minutes', 'default_transcription', 'default_assistant'] as const).filter((key) => model[key]).map((key) => <Badge key={key} tone="info">默认{PURPOSE_LABELS[key.replace('default_', '')]}</Badge>)}</div><p className="mt-1 truncate font-mono text-xs text-ink-dim">{model.model}{model.default_transcription ? ` · ${model.stt_model}` : ''} · {model.base_url}</p></div>
+            <div className="flex flex-wrap gap-2"><Button variant="subtle" size="xs" busy={testingId === `${model.id}:chat`} disabled={Boolean(testingId)} icon={<TestTube2 aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => void test(model, 'chat')}>测试对话</Button>{model.supports_transcription ? <Button variant="subtle" size="xs" busy={testingId === `${model.id}:transcription`} disabled={Boolean(testingId)} onClick={() => void test(model, 'transcription')}>测试转录</Button> : null}<Button variant="subtle" size="xs" icon={<Pencil aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => openEditor(model)}>编辑</Button><Button variant="danger" size="xs" icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setDeleting(model)}>删除</Button></div>
           </article>)}</div>}
         </Panel>
       </> : <>
@@ -275,14 +293,18 @@ export function AIModelManagement({ token }: { token: string }) {
         {usage?.recent.length ? <Panel title="最近调用" bodyClassName="p-0"><div className="overflow-x-auto"><table className={tableClass}><thead><tr><th className={thClass}>时间</th><th className={thClass}>用途</th><th className={thClass}>模型</th><th className={thClass}>结果</th><th className={thClass}>Tokens</th><th className={thClass}>耗时</th></tr></thead><tbody>{usage.recent.map((item) => <tr key={item.id} title={item.error}><td className={`${tdClass} text-ink-dim`}>{formatDateTime(item.created_at)}</td><td className={tdClass}>{PURPOSE_LABELS[item.purpose] ?? item.purpose}</td><td className={`${tdClass} font-mono text-xs`}>{item.model_name}</td><td className={tdClass}><Badge tone={item.status === 'success' ? 'ok' : 'danger'}>{item.status === 'success' ? '成功' : '失败'}</Badge></td><td className={tdClass}>{formatNumber(item.total_tokens)}</td><td className={tdClass}>{(item.latency_ms / 1000).toFixed(1)} 秒</td></tr>)}</tbody></table></div></Panel> : null}
       </>}
 
-      <Modal open={Boolean(editing)} title={editing === 'new' ? '添加模型' : '编辑模型'} width="max-w-xl" onClose={() => { if (!busy && !discovering && !draftTesting) setEditing(null); }} footer={<><Button variant="subtle" className="mr-auto" busy={draftTesting} disabled={busy || discovering} icon={<TestTube2 aria-hidden="true" className="h-4 w-4" />} onClick={() => void testDraft()}>测试连接</Button><Button variant="subtle" disabled={busy || discovering || draftTesting} onClick={() => setEditing(null)}>取消</Button><Button variant="confirm" type="submit" form="ai-model-form" busy={busy} disabled={discovering || draftTesting}>保存模型</Button></>}>
+      <Modal open={Boolean(editing)} title={editing === 'new' ? '添加模型' : '编辑模型'} width="max-w-2xl" onClose={() => { if (!busy && !discovering && !draftTesting) setEditing(null); }} footer={<><div className="mr-auto flex flex-wrap gap-2"><Button variant="subtle" busy={draftTesting} disabled={busy || discovering || draftTesting} icon={<TestTube2 aria-hidden="true" className="h-4 w-4" />} onClick={() => void testDraft('chat')}>测试对话</Button><Button variant="subtle" busy={draftTesting} disabled={busy || discovering || draftTesting || !transcriptionAvailable || !form.stt_path.trim()} onClick={() => void testDraft('transcription')}>测试转录</Button></div><Button variant="subtle" disabled={busy || discovering || draftTesting} onClick={() => setEditing(null)}>取消</Button><Button variant="confirm" type="submit" form="ai-model-form" busy={busy} disabled={discovering || draftTesting}>保存模型</Button></>}>
         <form id="ai-model-form" className="flex flex-col gap-4" onSubmit={saveModel}>
-          <div className="grid gap-4 sm:grid-cols-2"><Field label="配置名称"><input className={inputClass} value={form.name} maxLength={128} placeholder="例如：会议纪要主模型" onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field><Field label="服务商"><select className={inputClass} value={form.provider} onChange={(event) => { const provider = PROVIDERS.find((item) => item.value === event.target.value); resetDiscovery(); setForm({ ...form, provider: event.target.value, ...(provider?.base ? { base_url: provider.base, model: provider.model } : {}) }); }}>{PROVIDERS.map((provider) => <option key={provider.value} value={provider.value}>{provider.label}</option>)}</select></Field></div>
+          <div className="grid gap-4 sm:grid-cols-2"><Field label="配置名称"><input className={inputClass} value={form.name} maxLength={128} placeholder="例如：会议纪要主模型" onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field><Field label="服务商"><select className={inputClass} value={form.provider} onChange={(event) => { const provider = PROVIDERS.find((item) => item.value === event.target.value); resetDiscovery(); setForm({ ...form, provider: event.target.value, ...(provider ? { base_url: provider.base, model: provider.model, stt_model: provider.sttModel, stt_path: provider.sttPath, supports_transcription: provider.supportsStt, default_transcription: provider.supportsStt ? form.default_transcription : false } : {}) }); }}>{PROVIDERS.map((provider) => <option key={provider.value} value={provider.value}>{provider.label}</option>)}</select></Field></div>
           <Field label="接口地址" hint="OpenAI 兼容 API 的根地址"><input className={inputClass} type="url" value={form.base_url} placeholder="https://api.example.com/v1" onChange={(event) => { resetDiscovery(); setForm({ ...form, base_url: event.target.value }); }} /></Field>
-          <div className="grid gap-4 sm:grid-cols-2"><Field label="API Key" hint={editing !== 'new' ? '留空则保留原密钥' : '仅保存在服务端'}><PasswordInput autoComplete="new-password" value={apiKey} onChange={(event) => { setApiKey(event.target.value); resetDiscovery(); }} /></Field><Field label="模型标识" hint="可手动输入"><div className="flex min-w-0 gap-2"><input className={`${inputClass} min-w-0 flex-1`} list="ai-model-options" value={form.model} placeholder="输入或选择模型" onChange={(event) => { setDraftMessage(''); setForm({ ...form, model: event.target.value }); }} /><Button variant="subtle" className="shrink-0 px-3" busy={discovering} disabled={busy || draftTesting} icon={<ListPlus aria-hidden="true" className="h-4 w-4" />} onClick={() => void detectModels()}>检测</Button><datalist id="ai-model-options">{availableModels.map((item) => <option key={item} value={item} />)}</datalist></div></Field></div>
-          {discoveryMessage ? <p role="status" className="-mt-2 text-xs leading-5 text-ink-dim">{discoveryMessage}</p> : null}
+          <div className="grid gap-4 sm:grid-cols-2"><Field label="API Key" hint={editing !== 'new' ? '留空则保留原密钥' : '仅保存在服务端'}><PasswordInput autoComplete="new-password" value={apiKey} onChange={(event) => { setApiKey(event.target.value); resetDiscovery(); }} /></Field><Field label="对话模型标识" hint="可手动输入"><div className="flex min-w-0 gap-2"><input className={`${inputClass} min-w-0 flex-1`} list="ai-model-options" value={form.model} placeholder="输入或选择模型" onChange={(event) => { setDraftMessage(''); setForm({ ...form, model: event.target.value }); }} /><Button variant="subtle" className="shrink-0 px-3" busy={discovering} disabled={busy || draftTesting} icon={<ListPlus aria-hidden="true" className="h-4 w-4" />} onClick={() => void detectModels()}>检测</Button><datalist id="ai-model-options">{availableModels.map((item) => <option key={item} value={item} />)}</datalist></div></Field></div>
+          {discoveryMessage ? <div role="status" className="-mt-2 text-xs leading-5 text-ink-dim"><p>{discoveryMessage}</p><p>模型清单可能不包含语音转录模型，请以实测为准</p></div> : null}
+          {selectedProvider.supportsStt ? <>
+            <div className="grid gap-4 sm:grid-cols-2"><Field label="转录模型标识" hint="独立于对话模型，可手动输入"><input className={inputClass} value={form.stt_model} placeholder="例如：whisper-1 / asr-1.0" onChange={(event) => { setDraftMessage(''); setForm({ ...form, stt_model: event.target.value }); }} /></Field><Field label="单段音频上限（秒）" hint={`0 使用服务商默认值 ${selectedProvider.maxSeconds} 秒`}><input className={inputClass} type="number" min={0} max={form.provider === 'custom' ? 3600 : selectedProvider.maxSeconds} step={1} value={form.max_audio_seconds} onChange={(event) => setForm({ ...form, max_audio_seconds: Number(event.target.value) })} /></Field></div>
+            {form.provider === 'custom' ? <><Field label="转录端点路径" hint="相对于接口地址，不要重复填写 /v1"><input className={inputClass} value={form.stt_path} placeholder="audio/transcriptions" onChange={(event) => { setDraftMessage(''); setForm({ ...form, stt_path: event.target.value }); }} /></Field><label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-line px-3 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={form.supports_transcription} onChange={(event) => setForm({ ...form, supports_transcription: event.target.checked, default_transcription: event.target.checked ? form.default_transcription : false })} />提供兼容的语音转录接口</label></> : null}
+          </> : <p className="rounded-xl border border-line bg-panel-2/40 p-3 text-sm leading-6 text-ink-dim">该服务商暂未适配语音转录；可选择“OpenAI 兼容接口”并填写其实际转录端点。</p>}
           <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-xl border border-line px-3 py-3 text-sm text-ink"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-confirm" checked={form.supports_vision} onChange={(event) => setForm({ ...form, supports_vision: event.target.checked })} /><span><span className="block font-medium">支持图像输入</span><span className="mt-0.5 block text-xs leading-5 text-ink-dim">生成纪要时分析会议截图；接口不兼容时会自动退回纯文字</span></span></label>
-          <fieldset><legend className="mb-2 text-sm font-medium text-ink">设为默认用途</legend><div className="grid gap-2 sm:grid-cols-3">{(['default_minutes', 'default_transcription', 'default_assistant'] as const).map((key) => <label key={key} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-line px-3 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={form[key]} disabled={!form.enabled} onChange={(event) => setForm({ ...form, [key]: event.target.checked })} />{PURPOSE_LABELS[key.replace('default_', '')]}</label>)}</div></fieldset>
+          <fieldset><legend className="mb-2 text-sm font-medium text-ink">设为默认用途</legend><div className="grid gap-2 sm:grid-cols-3">{(['default_minutes', 'default_transcription', 'default_assistant'] as const).map((key) => <label key={key} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-line px-3 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={form[key]} disabled={!form.enabled || (key === 'default_transcription' && (!transcriptionAvailable || !form.stt_path.trim()))} title={key === 'default_transcription' && !transcriptionAvailable ? '该服务商未启用语音转录' : undefined} onChange={(event) => setForm({ ...form, [key]: event.target.checked })} />{PURPOSE_LABELS[key.replace('default_', '')]}</label>)}</div></fieldset>
           <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.checked, ...(event.target.checked ? {} : { default_minutes: false, default_transcription: false, default_assistant: false }) })} />启用此模型</label>
           {draftMessage ? <p role="status" className="flex items-start gap-2 rounded-xl border border-go/30 bg-go/10 p-3 text-sm text-success"><CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />{draftMessage}</p> : null}
           {error ? <ErrorText>{error}</ErrorText> : null}

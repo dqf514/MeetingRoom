@@ -380,11 +380,11 @@ export function listAIModels(accessCode: string): Promise<{ items: AIModel[] }> 
   return apiRequest<{ items: AIModel[] }>('/ai/models', { accessCode });
 }
 
-export function discoverAIModels(accessCode: string, payload: { base_url: string; api_key?: string; model_id?: string }): Promise<{ items: string[] }> {
+export function discoverAIModels(accessCode: string, payload: { base_url: string; provider: string; api_key?: string; model_id?: string }): Promise<{ items: string[] }> {
   return apiRequest<{ items: string[] }>('/ai/models/discover', { method: 'POST', accessCode, body: payload, timeoutMs: 30000 });
 }
 
-export function testAIModelConnection(accessCode: string, payload: { base_url: string; model: string; api_key?: string; model_id?: string }): Promise<{ ok: boolean; detail: string }> {
+export function testAIModelConnection(accessCode: string, payload: { base_url: string; provider: string; model: string; stt_path: string; stt_model: string; max_audio_seconds: number; supports_transcription: boolean; purpose: 'chat' | 'transcription'; api_key?: string; model_id?: string }): Promise<{ ok: boolean; detail: string }> {
   return apiRequest<{ ok: boolean; detail: string }>('/ai/models/test', { method: 'POST', accessCode, body: payload, timeoutMs: 30000 });
 }
 
@@ -400,8 +400,8 @@ export function deleteAIModel(accessCode: string, id: string): Promise<void> {
   return apiRequest<void>(`/ai/models/${encodeURIComponent(id)}`, { method: 'DELETE', accessCode });
 }
 
-export function testAIModel(accessCode: string, id: string): Promise<{ ok: boolean; detail: string }> {
-  return apiRequest<{ ok: boolean; detail: string }>(`/ai/models/${encodeURIComponent(id)}/test`, { method: 'POST', accessCode, timeoutMs: 30000 });
+export function testAIModel(accessCode: string, id: string, purpose: 'chat' | 'transcription' = 'chat'): Promise<{ ok: boolean; detail: string }> {
+  return apiRequest<{ ok: boolean; detail: string }>(`/ai/models/${encodeURIComponent(id)}/test`, { method: 'POST', accessCode, query: { purpose }, timeoutMs: 30000 });
 }
 
 export function getAIUsage(accessCode: string, params: { from?: string; to?: string } = {}): Promise<AIUsage> {
