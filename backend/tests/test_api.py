@@ -1021,6 +1021,8 @@ def test_minutes_html_is_safe_downloadable_and_listed(client, staff_headers):
     assert "default-src 'none'" in document.headers["content-security-policy"]
     assert "<script>alert" not in document.text
     assert "AI 会议纪要" in document.text
+    assert "max-width:1600px" in document.text
+    assert "article{width:100%;padding:28px 0}" in document.text
 
     history = client.get("/api/v1/meetings", headers=staff_headers, params={"status": "ended"})
     item = next(item for item in history.json()["items"] if item["id"] == meeting["id"])
