@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import httpx
 
-from app.ai_service import _extract_audio, _meeting_context, _meeting_screenshots, _summarize, _transcribe, process_recording_ai
+from app.ai_service import _extract_audio, _meeting_context, _meeting_screenshots, _summarize, _transcribe, discover_models, process_recording_ai
 from app.db import SessionLocal
 from app.maintenance import close_empty_meetings, purge_deleted_recordings
 from app.models import AIModel, AIUsage, AuditLog, ChatMessage, Meeting, MeetingReminder, ParticipantSession, Recording, SystemSetting, utcnow
@@ -1458,6 +1458,56 @@ def test_audit_logs_filters_permissions_and_csv_export(client, staff_headers):
     assert created.status_code == 201
     operator_headers = login_headers(client, "audit_reader", "audit-password")
     assert client.get("/api/v1/audit/logs", headers=operator_headers).status_code == 403
+
+
+def test_model_discovery_uses_openai_models_endpoint(monkeypatch):
+    captured = {}
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def get(self, url, **kwargs):
+            captured["url"] = url
+            captured.update(kwargs)
+            return httpx.Response(200, json={"data": [{"id": "gpt-4o-mini"}, {"id": "whisper-1"}, {"id": "gpt-4o-mini"}, "text-model"]})
+
+    monkeypatch.setattr("app.ai_service.httpx.Client", FakeClient)
+    config = AIModel(tenant_id="tenant", name="测试", base_url="https://api.example.com/v1/", api_key_enc=encrypt("secret"), model="")
+    items = discover_models(config)
+    assert captured["url"] == "https://api.example.com/v1/models"
+    assert captured["headers"]["Authorization"] == "Bearer secret"
+    assert items == ["gpt-4o-mini", "text-model", "whisper-1"]
+
+
+def test_unsaved_model_discovery_and_connection_test(client, staff_headers, monkeypatch):
+    created = client.post("/api/v1/ai/models", headers=staff_headers, json={
+        "name": "已有模型", "base_url": "https://api.example.com/v1", "api_key": "saved-secret", "model": "saved-model",
+    })
+    assert created.status_code == 201
+    discovered_for = []
+    monkeypatch.setattr("app.routers.ai.discover_models", lambda config: discovered_for.append(config) or ["model-a", "model-b"])
+    discovered = client.post("/api/v1/ai/models/discover", headers=staff_headers, json={"base_url": "https://api.example.com/v1", "api_key": "draft-secret"})
+    assert discovered.status_code == 200, discovered.text
+    assert discovered.json()["items"] == ["model-a", "model-b"]
+    assert discovered_for[0].model == "connection-test"
+
+    tested_for = []
+    monkeypatch.setattr("app.routers.ai.test_model_connection", lambda config: tested_for.append(config) or ("连接成功", {}, 10))
+    draft = client.post("/api/v1/ai/models/test", headers=staff_headers, json={"base_url": "https://api.example.com/v1", "api_key": "draft-secret", "model": "model-a"})
+    assert draft.status_code == 200, draft.text
+    existing = client.post("/api/v1/ai/models/test", headers=staff_headers, json={"base_url": "https://api.example.com/v1", "model": "model-b", "model_id": created.json()["id"]})
+    assert existing.status_code == 200, existing.text
+    with SessionLocal() as db:
+        saved = db.get(AIModel, created.json()["id"])
+        assert tested_for[1].api_key_enc == saved.api_key_enc
+    assert client.post("/api/v1/ai/models/test", headers=staff_headers, json={"base_url": "https://api.example.com/v1", "api_key": "draft-secret"}).status_code == 422
 
 
 def test_multiple_ai_models_defaults_and_usage(client, staff_headers, monkeypatch):

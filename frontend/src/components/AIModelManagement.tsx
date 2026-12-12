@@ -1,6 +1,6 @@
-import { BarChart3, Bot, CheckCircle2, Pencil, Plus, Save, Sparkles, TestTube2, Trash2 } from 'lucide-react';
+import { BarChart3, Bot, CheckCircle2, ListPlus, Pencil, Plus, Save, Sparkles, TestTube2, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { createAIModel, deleteAIModel, getAIUsage, getSystemSettings, listAIModels, testAIModel, updateAIModel, updateSystemSettings } from '../api/endpoints';
+import { createAIModel, deleteAIModel, discoverAIModels, getAIUsage, getSystemSettings, listAIModels, testAIModel, testAIModelConnection, updateAIModel, updateSystemSettings } from '../api/endpoints';
 import type { AIModel, AIModelInput, AIUsage, SystemSettings } from '../api/types';
 import { describeError } from '../lib/errors';
 import { formatDateTime, formatNumber, todayISO } from '../lib/format';
@@ -58,6 +58,11 @@ export function AIModelManagement({ token }: { token: string }) {
   const [deleting, setDeleting] = useState<AIModel | null>(null);
   const [busy, setBusy] = useState(false);
   const [testingId, setTestingId] = useState('');
+  const [discovering, setDiscovering] = useState(false);
+  const [draftTesting, setDraftTesting] = useState(false);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [discoveryMessage, setDiscoveryMessage] = useState('');
+  const [draftMessage, setDraftMessage] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -89,6 +94,9 @@ export function AIModelManagement({ token }: { token: string }) {
     setApiKey('');
     setError('');
     setMessage('');
+    setAvailableModels([]);
+    setDiscoveryMessage('');
+    setDraftMessage('');
     setForm(model === 'new' ? EMPTY_FORM : {
       name: model.name,
       provider: model.provider,
@@ -100,6 +108,66 @@ export function AIModelManagement({ token }: { token: string }) {
       default_transcription: model.default_transcription,
       default_assistant: model.default_assistant,
     });
+  }
+
+  function connectionPayload() {
+    return {
+      base_url: form.base_url.trim(),
+      ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+      ...(editing && editing !== 'new' ? { model_id: editing.id } : {}),
+    };
+  }
+
+  function validateConnection(requireModel: boolean) {
+    if (!form.base_url.trim() || (requireModel && !form.model.trim())) {
+      setError(requireModel ? '请填写接口地址和模型标识' : '请先填写接口地址');
+      return false;
+    }
+    if (editing === 'new' && !apiKey.trim()) {
+      setError('新模型需要填写 API Key');
+      return false;
+    }
+    return true;
+  }
+
+  function resetDiscovery() {
+    setAvailableModels([]);
+    setDiscoveryMessage('');
+    setDraftMessage('');
+  }
+
+  async function detectModels() {
+    if (!validateConnection(false)) return;
+    setDiscovering(true);
+    setError('');
+    setDraftMessage('');
+    try {
+      const result = await discoverAIModels(token, connectionPayload());
+      setAvailableModels(result.items);
+      setDiscoveryMessage(result.items.length ? `检测到 ${result.items.length} 个模型，可选择或直接输入` : '接口未返回模型清单，请手动输入模型标识');
+      if (!form.model.trim() && result.items.length) setForm((current) => ({ ...current, model: result.items[0] }));
+    } catch (requestError) {
+      setAvailableModels([]);
+      setDiscoveryMessage('未检测到清单，仍可手动输入模型标识');
+      setError(describeError(requestError));
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
+  async function testDraft() {
+    if (!validateConnection(true)) return;
+    setDraftTesting(true);
+    setError('');
+    setDraftMessage('');
+    try {
+      const result = await testAIModelConnection(token, { ...connectionPayload(), model: form.model.trim() });
+      setDraftMessage(result.detail);
+    } catch (requestError) {
+      setError(describeError(requestError));
+    } finally {
+      setDraftTesting(false);
+    }
   }
 
   async function saveModel(event: React.FormEvent) {
@@ -207,14 +275,16 @@ export function AIModelManagement({ token }: { token: string }) {
         {usage?.recent.length ? <Panel title="最近调用" bodyClassName="p-0"><div className="overflow-x-auto"><table className={tableClass}><thead><tr><th className={thClass}>时间</th><th className={thClass}>用途</th><th className={thClass}>模型</th><th className={thClass}>结果</th><th className={thClass}>Tokens</th><th className={thClass}>耗时</th></tr></thead><tbody>{usage.recent.map((item) => <tr key={item.id} title={item.error}><td className={`${tdClass} text-ink-dim`}>{formatDateTime(item.created_at)}</td><td className={tdClass}>{PURPOSE_LABELS[item.purpose] ?? item.purpose}</td><td className={`${tdClass} font-mono text-xs`}>{item.model_name}</td><td className={tdClass}><Badge tone={item.status === 'success' ? 'ok' : 'danger'}>{item.status === 'success' ? '成功' : '失败'}</Badge></td><td className={tdClass}>{formatNumber(item.total_tokens)}</td><td className={tdClass}>{(item.latency_ms / 1000).toFixed(1)} 秒</td></tr>)}</tbody></table></div></Panel> : null}
       </>}
 
-      <Modal open={Boolean(editing)} title={editing === 'new' ? '添加模型' : '编辑模型'} onClose={() => { if (!busy) setEditing(null); }} footer={<><Button variant="subtle" disabled={busy} onClick={() => setEditing(null)}>取消</Button><Button variant="confirm" type="submit" form="ai-model-form" busy={busy}>保存模型</Button></>}>
+      <Modal open={Boolean(editing)} title={editing === 'new' ? '添加模型' : '编辑模型'} width="max-w-xl" onClose={() => { if (!busy && !discovering && !draftTesting) setEditing(null); }} footer={<><Button variant="subtle" className="mr-auto" busy={draftTesting} disabled={busy || discovering} icon={<TestTube2 aria-hidden="true" className="h-4 w-4" />} onClick={() => void testDraft()}>测试连接</Button><Button variant="subtle" disabled={busy || discovering || draftTesting} onClick={() => setEditing(null)}>取消</Button><Button variant="confirm" type="submit" form="ai-model-form" busy={busy} disabled={discovering || draftTesting}>保存模型</Button></>}>
         <form id="ai-model-form" className="flex flex-col gap-4" onSubmit={saveModel}>
-          <div className="grid gap-4 sm:grid-cols-2"><Field label="配置名称"><input className={inputClass} value={form.name} maxLength={128} placeholder="例如：会议纪要主模型" onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field><Field label="服务商"><select className={inputClass} value={form.provider} onChange={(event) => { const provider = PROVIDERS.find((item) => item.value === event.target.value); setForm({ ...form, provider: event.target.value, ...(provider?.base ? { base_url: provider.base, model: provider.model } : {}) }); }}>{PROVIDERS.map((provider) => <option key={provider.value} value={provider.value}>{provider.label}</option>)}</select></Field></div>
-          <Field label="接口地址" hint="OpenAI 兼容 API 的根地址"><input className={inputClass} type="url" value={form.base_url} placeholder="https://api.example.com/v1" onChange={(event) => setForm({ ...form, base_url: event.target.value })} /></Field>
-          <div className="grid gap-4 sm:grid-cols-2"><Field label="模型标识"><input className={inputClass} value={form.model} placeholder="gpt-4o-mini" onChange={(event) => setForm({ ...form, model: event.target.value })} /></Field><Field label="API Key" hint={editing !== 'new' ? '留空则保留原密钥' : '仅保存在服务端'}><PasswordInput autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} /></Field></div>
+          <div className="grid gap-4 sm:grid-cols-2"><Field label="配置名称"><input className={inputClass} value={form.name} maxLength={128} placeholder="例如：会议纪要主模型" onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field><Field label="服务商"><select className={inputClass} value={form.provider} onChange={(event) => { const provider = PROVIDERS.find((item) => item.value === event.target.value); resetDiscovery(); setForm({ ...form, provider: event.target.value, ...(provider?.base ? { base_url: provider.base, model: provider.model } : {}) }); }}>{PROVIDERS.map((provider) => <option key={provider.value} value={provider.value}>{provider.label}</option>)}</select></Field></div>
+          <Field label="接口地址" hint="OpenAI 兼容 API 的根地址"><input className={inputClass} type="url" value={form.base_url} placeholder="https://api.example.com/v1" onChange={(event) => { resetDiscovery(); setForm({ ...form, base_url: event.target.value }); }} /></Field>
+          <div className="grid gap-4 sm:grid-cols-2"><Field label="API Key" hint={editing !== 'new' ? '留空则保留原密钥' : '仅保存在服务端'}><PasswordInput autoComplete="new-password" value={apiKey} onChange={(event) => { setApiKey(event.target.value); resetDiscovery(); }} /></Field><Field label="模型标识" hint="可手动输入"><div className="flex min-w-0 gap-2"><input className={`${inputClass} min-w-0 flex-1`} list="ai-model-options" value={form.model} placeholder="输入或选择模型" onChange={(event) => { setDraftMessage(''); setForm({ ...form, model: event.target.value }); }} /><Button variant="subtle" className="shrink-0 px-3" busy={discovering} disabled={busy || draftTesting} icon={<ListPlus aria-hidden="true" className="h-4 w-4" />} onClick={() => void detectModels()}>检测</Button><datalist id="ai-model-options">{availableModels.map((item) => <option key={item} value={item} />)}</datalist></div></Field></div>
+          {discoveryMessage ? <p role="status" className="-mt-2 text-xs leading-5 text-ink-dim">{discoveryMessage}</p> : null}
           <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-xl border border-line px-3 py-3 text-sm text-ink"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-confirm" checked={form.supports_vision} onChange={(event) => setForm({ ...form, supports_vision: event.target.checked })} /><span><span className="block font-medium">支持图像输入</span><span className="mt-0.5 block text-xs leading-5 text-ink-dim">生成纪要时分析会议截图；接口不兼容时会自动退回纯文字</span></span></label>
           <fieldset><legend className="mb-2 text-sm font-medium text-ink">设为默认用途</legend><div className="grid gap-2 sm:grid-cols-3">{(['default_minutes', 'default_transcription', 'default_assistant'] as const).map((key) => <label key={key} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-line px-3 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={form[key]} disabled={!form.enabled} onChange={(event) => setForm({ ...form, [key]: event.target.checked })} />{PURPOSE_LABELS[key.replace('default_', '')]}</label>)}</div></fieldset>
           <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.checked, ...(event.target.checked ? {} : { default_minutes: false, default_transcription: false, default_assistant: false }) })} />启用此模型</label>
+          {draftMessage ? <p role="status" className="flex items-start gap-2 rounded-xl border border-go/30 bg-go/10 p-3 text-sm text-success"><CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />{draftMessage}</p> : null}
           {error ? <ErrorText>{error}</ErrorText> : null}
         </form>
       </Modal>

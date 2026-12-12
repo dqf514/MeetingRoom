@@ -5,12 +5,12 @@ from datetime import date, datetime, timedelta
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
-from ..ai_service import ensure_legacy_models, test_model_connection
+from ..ai_service import discover_models, ensure_legacy_models, test_model_connection
 from ..db import get_db
 from ..deps import Auth, admin_auth
 from ..errors import AppError
 from ..models import AIModel, AIUsage, utcnow
-from ..schemas import AIModelCreate, AIModelListOut, AIModelOut, AIModelPatch, AITestOut, AIUsageModelOut, AIUsageOut, AIUsageRecentOut
+from ..schemas import AIModelConnectionRequest, AIModelCreate, AIModelDiscoveryOut, AIModelListOut, AIModelOut, AIModelPatch, AITestOut, AIUsageModelOut, AIUsageOut, AIUsageRecentOut
 from ..security import encrypt
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -55,11 +55,41 @@ def _get_model(db: Session, tenant_id: str, model_id: str) -> AIModel:
     return model
 
 
+def _connection_model(payload: AIModelConnectionRequest, auth: Auth, db: Session) -> AIModel:
+    api_key = (payload.api_key or "").strip()
+    api_key_enc = encrypt(api_key) if api_key else ""
+    if not api_key_enc and payload.model_id:
+        api_key_enc = _get_model(db, auth.tenant_id, payload.model_id).api_key_enc
+    return AIModel(
+        tenant_id=auth.tenant_id,
+        name="未保存配置",
+        base_url=_validate_url(payload.base_url),
+        api_key_enc=api_key_enc,
+        model=(payload.model or "connection-test").strip(),
+    )
+
+
 @router.get("/models", response_model=AIModelListOut)
 async def list_models(auth: Auth = Depends(admin_auth), db: Session = Depends(get_db)):
     ensure_legacy_models(db, auth.tenant_id)
     items = db.query(AIModel).filter(AIModel.tenant_id == auth.tenant_id).order_by(AIModel.created_at.asc()).all()
     return AIModelListOut(items=[_out(item) for item in items])
+
+
+@router.post("/models/discover", response_model=AIModelDiscoveryOut)
+async def discover_available_models(payload: AIModelConnectionRequest, auth: Auth = Depends(admin_auth), db: Session = Depends(get_db)):
+    config = _connection_model(payload, auth, db)
+    items = await asyncio.to_thread(discover_models, config)
+    return AIModelDiscoveryOut(items=items)
+
+
+@router.post("/models/test", response_model=AITestOut)
+async def test_unsaved_model(payload: AIModelConnectionRequest, auth: Auth = Depends(admin_auth), db: Session = Depends(get_db)):
+    if not (payload.model or "").strip():
+        raise AppError("ai_model_required", "请先输入或选择模型标识", 422)
+    config = _connection_model(payload, auth, db)
+    detail, _data, _latency = await asyncio.to_thread(test_model_connection, config)
+    return AITestOut(ok=True, detail=detail)
 
 
 @router.post("/models", response_model=AIModelOut, status_code=201)

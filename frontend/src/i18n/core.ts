@@ -54,6 +54,7 @@ const PATTERNS: [RegExp, (...groups: string[]) => string][] = [
   [/^会议 (\d{9}) 的录制将立即从清单隐藏，原文件会在 90 天后自动永久清除。$/, (code) => `The recording for meeting ${code} will be hidden now and permanently deleted after 90 days.`],
   [/^测试邮件已发送至 (.+)$/, (email) => `Test email sent to ${email}`],
   [/^连接成功，模型 (.+) 返回：([\s\S]+)$/, (model, content) => `Connected. Model ${model} returned: ${content}`],
+  [/^检测到 (\d+) 个模型，可选择或直接输入$/, (count) => `${count} models detected. Select one or enter an ID manually.`],
   [/^(\d+) 个房间$/, (count) => `${count} rooms`],
   [/^(\d+) 个进行中的录制$/, (count) => `${count} active recordings`],
   [/^存储桶 (.+)$/, (name) => `Bucket ${name}`],

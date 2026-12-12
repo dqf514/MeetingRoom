@@ -92,6 +92,27 @@ def test_model_connection(model: AIModel) -> tuple[str, dict, int]:
         raise AppError("ai_test_failed", f"无法连接 AI 服务：{str(exc)[:300]}", 502) from exc
 
 
+def discover_models(config: AIModel) -> list[str]:
+    try:
+        with httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0)) as client:
+            response = client.get(_url(config, "models"), headers={**_headers(config), "Accept": "application/json"})
+        if response.is_error:
+            raise RuntimeError(_response_detail(response))
+        payload = response.json()
+        entries = payload.get("data", payload.get("models", [])) if isinstance(payload, dict) else payload
+        if not isinstance(entries, list):
+            return []
+        names = {
+            str(entry.get("id") or entry.get("name") or "").strip() if isinstance(entry, dict) else str(entry).strip()
+            for entry in entries
+        }
+        return sorted((name for name in names if name), key=str.casefold)[:200]
+    except AppError:
+        raise
+    except Exception as exc:
+        raise AppError("ai_discovery_failed", f"无法获取模型清单：{str(exc)[:300]}，可手动输入模型标识", 502) from exc
+
+
 def ensure_legacy_models(db, tenant_id: str) -> None:
     if db.query(AIModel.id).filter(AIModel.tenant_id == tenant_id).first() is not None:
         return

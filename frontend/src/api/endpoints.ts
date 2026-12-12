@@ -380,6 +380,14 @@ export function listAIModels(accessCode: string): Promise<{ items: AIModel[] }> 
   return apiRequest<{ items: AIModel[] }>('/ai/models', { accessCode });
 }
 
+export function discoverAIModels(accessCode: string, payload: { base_url: string; api_key?: string; model_id?: string }): Promise<{ items: string[] }> {
+  return apiRequest<{ items: string[] }>('/ai/models/discover', { method: 'POST', accessCode, body: payload, timeoutMs: 30000 });
+}
+
+export function testAIModelConnection(accessCode: string, payload: { base_url: string; model: string; api_key?: string; model_id?: string }): Promise<{ ok: boolean; detail: string }> {
+  return apiRequest<{ ok: boolean; detail: string }>('/ai/models/test', { method: 'POST', accessCode, body: payload, timeoutMs: 30000 });
+}
+
 export function createAIModel(accessCode: string, payload: AIModelInput & { api_key: string }): Promise<AIModel> {
   return apiRequest<AIModel>('/ai/models', { method: 'POST', accessCode, body: payload });
 }

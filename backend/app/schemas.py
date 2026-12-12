@@ -349,6 +349,17 @@ class MeetingReminderListOut(BaseModel):
     items: list[MeetingReminderOut]
 
 
+class AIModelConnectionRequest(BaseModel):
+    base_url: str = Field(min_length=8, max_length=512)
+    api_key: str | None = Field(default=None, max_length=512)
+    model: str | None = Field(default=None, max_length=128)
+    model_id: str | None = Field(default=None, max_length=32)
+
+
+class AIModelDiscoveryOut(BaseModel):
+    items: list[str]
+
+
 class AIModelCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     provider: str = Field(default="custom", max_length=32)
