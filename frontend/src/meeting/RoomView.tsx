@@ -33,7 +33,7 @@ import { ConnectionQuality, Track, VideoQuality, type Participant as LiveKitPart
 import { endMeeting, getMeeting, patchMeeting } from '../api/endpoints';
 import { apiRequest } from '../api/client';
 import type { JoinResponse, Meeting } from '../api/types';
-import { Badge, Button, ConfirmDialog, CopyButton, CopyField, ErrorText, Field, Modal, inputClass } from '../components/ui';
+import { Badge, Button, ConfirmDialog, ErrorText, Field, Modal, inputClass } from '../components/ui';
 import { useAuth } from '../components/AuthProvider';
 import { useBrand } from '../components/BrandProvider';
 import { useI18n } from '../i18n/I18nProvider';
@@ -49,6 +49,7 @@ import { ChatPanel } from './ChatPanel';
 import { CollaborationPanel } from './CollaborationPanel';
 import { CollaborationPrompts } from './CollaborationPrompts';
 import { DeviceDropdown, ShareModeDropdown } from './ControlDropdown';
+import { InviteDialog } from './InviteDialog';
 import { isRecordingLive, useRecording } from './useRecording';
 import { useUnreadActivity } from './useUnreadActivity';
 import { AnnotationSessionPrompt, ScreenShareView } from './ScreenShareView';
@@ -879,14 +880,7 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
           </>
         ) : null}
       </div>
-      <Modal open={inviteOpen} title="邀请加入会议" onClose={() => setInviteOpen(false)} footer={<CopyButton value={invitationText} label="复制完整邀请" />}>
-        <div className="flex flex-col gap-4">
-          <p className="text-sm leading-6 text-ink-dim">将以下信息发送给参会者，他们无需登录即可加入会议。</p>
-          <div className="grid gap-3 sm:grid-cols-2"><CopyField label="会议号" value={code} /><CopyField label="快速链接" value={invitationUrl} mono={false} /></div>
-          {meeting?.password_required ? invitationPassword ? <CopyField label="会议密码" value={invitationPassword} /> : <p className="rounded-xl border border-warn/30 bg-warn/10 p-3 text-xs leading-5 text-warn-ink">当前浏览器未保存会议密码，请在控制台会议设置中重置后分享新密码。</p> : <p className="rounded-xl border border-go/30 bg-go/10 p-3 text-xs text-success">本次会议无需密码</p>}
-          <label className="flex flex-col gap-2"><span className="text-sm font-medium text-ink-dim">完整会议信息</span><textarea readOnly className="min-h-40 w-full resize-none rounded-xl border border-line bg-bg p-3 text-sm leading-6 text-ink outline-none focus:border-focus" value={invitationText} onFocus={(event) => event.currentTarget.select()} aria-label="完整会议信息" /></label>
-        </div>
-      </Modal>
+      {meeting ? <InviteDialog open={inviteOpen} onClose={() => setInviteOpen(false)} code={code} meeting={meeting} invitationUrl={invitationUrl} invitationPassword={meeting.password_required ? invitationPassword : ''} invitationText={invitationText} /> : null}
       <ControlBar
         code={code}
         join={join}

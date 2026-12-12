@@ -74,6 +74,15 @@ class MeetingCreate(BaseModel):
     desktop_reminder: bool = True
 
 
+class MeetingInvitationCreate(BaseModel):
+    participant_user_ids: list[str] = Field(default_factory=list, max_length=100)
+    external_emails: list[str] = Field(default_factory=list, max_length=100)
+
+
+class MeetingInvitationResult(BaseModel):
+    invited_count: int
+
+
 class MeetingPatch(BaseModel):
     locked: bool | None = None
     title: str | None = Field(default=None, min_length=1, max_length=200)

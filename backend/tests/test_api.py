@@ -1678,12 +1678,40 @@ def test_meeting_invitations_for_users_and_external_emails(client, staff_headers
     assert {item[0] for item in sent} == {"invited@hmvic.cn", "guest@example.com"}
     assert all(created.json()["meeting_code"] in item[2] for item in sent)
     assert all(created.json()["password"] in item[2] for item in sent)
+    assert all(item[2].startswith("系统管理员 邀请你参加 MeetingRoom 视频会议。") for item in sent)
 
     invalid = client.post(
         "/api/v1/meetings",
         headers=staff_headers,
         json={"title": "无效邀请", "host_name": "主持人", "external_emails": ["invalid-email"]},
     )
+    assert invalid.status_code == 422
+
+
+def test_active_meeting_email_invitations_require_login_and_include_inviter(client, staff_headers, monkeypatch):
+    meeting = create_meeting_for(client, staff_headers)
+    invited_user = client.post(
+        "/api/v1/users",
+        headers=staff_headers,
+        json={"username": "room_invitee", "display_name": "会议受邀人", "email": "room.invitee@hmvic.cn", "password": "invited-password", "role": "operator"},
+    ).json()
+    sent = []
+    monkeypatch.setattr("app.routers.meetings.send_email", lambda settings, recipient, subject, content: sent.append((recipient, subject, content)))
+    payload = {"participant_user_ids": [invited_user["id"]], "external_emails": ["GUEST@example.com"]}
+
+    assert client.post(f"/api/v1/meetings/{meeting['meeting_code']}/invitations", json=payload).status_code == 401
+    response = client.post(f"/api/v1/meetings/{meeting['meeting_code']}/invitations", headers=staff_headers, json=payload)
+    assert response.status_code == 202, response.text
+    assert response.json()["invited_count"] == 2
+    assert {item[0] for item in sent} == {"room.invitee@hmvic.cn", "guest@example.com"}
+    assert all(item[2].startswith("系统管理员 邀请你参加 MeetingRoom 视频会议。") for item in sent)
+    assert all(meeting["password"] in item[2] for item in sent)
+
+    duplicate = client.post(f"/api/v1/meetings/{meeting['meeting_code']}/invitations", headers=staff_headers, json=payload)
+    assert duplicate.status_code == 202
+    assert duplicate.json()["invited_count"] == 0
+    assert len(sent) == 2
+    invalid = client.post(f"/api/v1/meetings/{meeting['meeting_code']}/invitations", headers=staff_headers, json={"external_emails": ["invalid"]})
     assert invalid.status_code == 422
 
 

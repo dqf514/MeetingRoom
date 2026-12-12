@@ -156,6 +156,10 @@ export function patchMeeting(
   });
 }
 
+export function sendMeetingInvitations(code: string, accessCode: string, payload: { participant_user_ids: string[]; external_emails: string[] }): Promise<{ invited_count: number }> {
+  return apiRequest<{ invited_count: number }>(`/meetings/${encodeURIComponent(code)}/invitations`, { method: 'POST', accessCode, body: payload });
+}
+
 export function resetMeetingPassword(code: string, accessCode: string): Promise<{ password: string }> {
   return apiRequest<{ password: string }>(`/meetings/${encodeURIComponent(code)}/password/reset`, { method: 'POST', accessCode });
 }

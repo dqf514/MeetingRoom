@@ -44,6 +44,8 @@ from ..schemas import (
     MediaPermissionRequest,
     MeetingCreate,
     MeetingCreatedOut,
+    MeetingInvitationCreate,
+    MeetingInvitationResult,
     MeetingListOut,
     MeetingOut,
     MeetingPatch,
@@ -169,18 +171,23 @@ async def _start_automatic_recording(meeting_id: str) -> None:
         logger.exception("会议自动录制启动失败: %s", meeting_id)
 
 
-def _send_meeting_invitations(meeting_id: str, password: str) -> None:
+def _send_meeting_invitations(meeting_id: str, password: str, inviter_name: str = "", invitation_ids: list[str] | None = None) -> None:
     with SessionLocal() as db:
         meeting = db.get(Meeting, meeting_id)
         if meeting is None:
             return
         settings = get_system_settings(db, meeting.tenant_id)
-        invitations = db.query(MeetingInvitation).filter(MeetingInvitation.meeting_id == meeting_id, MeetingInvitation.sent_at.is_(None)).all()
+        query = db.query(MeetingInvitation).filter(MeetingInvitation.meeting_id == meeting_id)
+        if invitation_ids is None:
+            query = query.filter(MeetingInvitation.sent_at.is_(None))
+        else:
+            query = query.filter(MeetingInvitation.id.in_(invitation_ids))
+        invitations = query.all()
         for invitation in invitations:
             if not invitation.email:
                 invitation.error = "用户未配置邮箱"
                 continue
-            content = f"邀请你参加 MeetingRoom 视频会议。\n\n会议主题：{meeting.title}\n会议号：{meeting.meeting_code}\n"
+            content = f"{inviter_name or meeting.host_name} 邀请你参加 MeetingRoom 视频会议。\n\n会议主题：{meeting.title}\n会议号：{meeting.meeting_code}\n"
             if meeting.scheduled_start_at:
                 content += f"会议时间：{_format_schedule(meeting)}\n"
             if meeting.recurrence != "none":
@@ -332,7 +339,8 @@ async def create_meeting(
     db.commit()
     db.refresh(meeting)
     if invited_count:
-        background_tasks.add_task(_send_meeting_invitations, meeting.id, password)
+        inviter_name = current_user.display_name if current_user else host_name
+        background_tasks.add_task(_send_meeting_invitations, meeting.id, password, inviter_name)
 
     body = MeetingCreatedOut(
         **meeting_out(meeting, db).model_dump(),
@@ -499,6 +507,51 @@ async def join_meeting(
         host_token=issued_host_token,
         meeting_password=meeting_password,
     )
+
+
+@router.post("/{code}/invitations", response_model=MeetingInvitationResult, status_code=202)
+async def invite_meeting_participants(
+    payload: MeetingInvitationCreate,
+    background_tasks: BackgroundTasks,
+    meeting: Meeting = Depends(meeting_public),
+    auth: Auth = Depends(staff_auth),
+    db: Session = Depends(get_db),
+):
+    if meeting.status == "ended":
+        raise AppError("meeting_ended", "已结束会议不能发送邀请", 409)
+    if auth.kind != "user" or not auth.user_id or auth.tenant_id != meeting.tenant_id or not user_can_view_meeting_details(db, meeting, auth.user_id):
+        raise AppError("meeting_detail_forbidden", "只有该会议的创建人、受邀人或参会人可以发送邮件邀请", 403)
+    inviter = db.get(User, auth.user_id)
+    if inviter is None or not inviter.active:
+        raise AppError("login_required", "邮件邀请需要有效的登录用户", 401)
+
+    participant_ids = list(dict.fromkeys(payload.participant_user_ids))
+    invited_users = db.query(User).filter(User.id.in_(participant_ids), User.tenant_id == meeting.tenant_id, User.active.is_(True)).all() if participant_ids else []
+    if len(invited_users) != len(participant_ids):
+        raise AppError("participant_user_not_found", "部分参会用户不存在或已停用", 422)
+    if any(not user.email for user in invited_users):
+        raise AppError("invitation_email_missing", "所选内部参会人中有用户未配置邮箱", 422)
+    external_emails = list(dict.fromkeys(email.strip().lower() for email in payload.external_emails if email.strip()))
+    if any(not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) for email in external_emails):
+        raise AppError("invalid_invitation_email", "外部参会邮箱格式不正确", 422)
+
+    existing = db.query(MeetingInvitation).filter(MeetingInvitation.meeting_id == meeting.id).all()
+    existing_user_ids = {invitation.user_id for invitation in existing if invitation.user_id}
+    existing_emails = {invitation.email.strip().lower() for invitation in existing if invitation.email}
+    invited_users = [user for user in invited_users if user.id not in existing_user_ids and user.email.lower() not in existing_emails]
+    internal_emails = {user.email.lower() for user in invited_users}
+    external_emails = [email for email in external_emails if email not in existing_emails and email not in internal_emails]
+    invited_count = len(invited_users) + len(external_emails)
+    if not invited_count:
+        return MeetingInvitationResult(invited_count=0)
+    if len(existing) + invited_count + 1 > meeting.max_participants:
+        raise AppError("too_many_invitees", "邀请人数超过会议人数上限", 422)
+
+    invitations = _add_invitations(db, meeting, invited_users, external_emails)
+    db.commit()
+    password = decrypt(meeting.password_enc) if meeting.password_hash else ""
+    background_tasks.add_task(_send_meeting_invitations, meeting.id, password, inviter.display_name, [invitation.id for invitation in invitations])
+    return MeetingInvitationResult(invited_count=invited_count)
 
 
 @router.post("/{code}/password/reset")
