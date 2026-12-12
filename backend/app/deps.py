@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from .config import get_settings
 from .db import get_db
 from .errors import AppError
-from .models import ApiKey, AuthSession, IdempotencyRecord, Meeting, Recording, Tenant, User, utcnow
+from .models import ApiKey, AuthSession, IdempotencyRecord, Meeting, MeetingInvitation, ParticipantSession, Recording, Tenant, User, utcnow
 from .security import (
     client_ip,
     decrypt,
@@ -187,10 +187,23 @@ def _host_token_matches(meeting: Meeting, request: Request) -> bool:
     return bool(token) and verify_secret(token, meeting.host_token_hash)
 
 
+def user_can_view_meeting_details(db: Session, meeting: Meeting, user_id: str | None) -> bool:
+    if not user_id:
+        return False
+    if meeting.owner_id == user_id:
+        return True
+    if db.query(MeetingInvitation.id).filter(MeetingInvitation.meeting_id == meeting.id, MeetingInvitation.user_id == user_id).first() is not None:
+        return True
+    return db.query(ParticipantSession.id).filter(ParticipantSession.meeting_id == meeting.id, ParticipantSession.user_id == user_id).first() is not None
+
+
 async def meeting_read(code: str, request: Request, db: Session = Depends(get_db)) -> Meeting:
     meeting = load_meeting(db, code)
-    if not _host_token_matches(meeting, request):
-        await _require_staff(request, db)
+    if _host_token_matches(meeting, request):
+        return meeting
+    auth = await _require_staff(request, db)
+    if auth.kind != "api_key" and not user_can_view_meeting_details(db, meeting, auth.user_id):
+        raise AppError("meeting_detail_forbidden", "你未被邀请或参加此会议，无法查看详情", 403)
     return meeting
 
 
@@ -211,8 +224,11 @@ async def recording_admin(recording_id: str, request: Request, db: Session = Dep
     meeting = db.get(Meeting, recording.meeting_id)
     if meeting is None:
         raise AppError("recording_not_found", "录制所属会议不存在", 404)
-    if not _host_token_matches(meeting, request):
-        await _require_staff(request, db)
+    if _host_token_matches(meeting, request):
+        return recording
+    auth = await _require_staff(request, db)
+    if auth.kind != "api_key" and not user_can_view_meeting_details(db, meeting, auth.user_id):
+        raise AppError("meeting_detail_forbidden", "你未被邀请或参加此会议，无法查看录制详情", 403)
     return recording
 
 

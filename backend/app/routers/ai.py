@@ -26,6 +26,7 @@ def _out(model: AIModel) -> AIModelOut:
         base_url=model.base_url,
         model=model.model,
         enabled=model.enabled,
+        supports_vision=model.supports_vision,
         api_key_configured=bool(model.api_key_enc),
         default_minutes=model.default_minutes,
         default_transcription=model.default_transcription,
@@ -73,6 +74,7 @@ async def create_model(payload: AIModelCreate, auth: Auth = Depends(admin_auth),
         api_key_enc=encrypt(payload.api_key),
         model=payload.model.strip(),
         enabled=payload.enabled,
+        supports_vision=payload.supports_vision,
         default_minutes=payload.default_minutes,
         default_transcription=payload.default_transcription,
         default_assistant=payload.default_assistant,
@@ -95,6 +97,8 @@ async def update_model(model_id: str, payload: AIModelPatch, auth: Auth = Depend
     for field in ("name", "provider", "model"):
         if field in values:
             setattr(model, field, values[field].strip())
+    if "supports_vision" in values:
+        model.supports_vision = values["supports_vision"]
     if values.get("api_key"):
         model.api_key_enc = encrypt(values["api_key"])
     if "enabled" in values:

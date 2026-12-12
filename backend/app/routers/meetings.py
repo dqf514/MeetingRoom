@@ -9,6 +9,7 @@ import jwt
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from .. import lk
@@ -24,6 +25,7 @@ from ..deps import (
     meeting_public,
     optional_user_auth,
     staff_auth,
+    user_can_view_meeting_details,
 )
 from ..errors import AppError
 from ..events import emit
@@ -56,7 +58,7 @@ router = APIRouter(prefix="/meetings", tags=["meetings"])
 logger = logging.getLogger("meetingroom")
 
 
-def meeting_out(meeting: Meeting, db: Session | None = None) -> MeetingOut:
+def meeting_out(meeting: Meeting, db: Session | None = None, detail_access: bool = True) -> MeetingOut:
     recording_active = False
     if db is not None:
         recording_active = (
@@ -94,6 +96,7 @@ def meeting_out(meeting: Meeting, db: Session | None = None) -> MeetingOut:
         email_reminder=meeting.email_reminder,
         desktop_reminder=meeting.desktop_reminder,
         join_url=f"{get_settings().web_base_url.rstrip('/')}/m/{meeting.meeting_code}",
+        can_view_details=detail_access,
     )
 
 
@@ -326,6 +329,14 @@ async def list_meetings(
     db: Session = Depends(get_db),
 ):
     query = db.query(Meeting).filter(Meeting.tenant_id == auth.tenant_id)
+    if auth.user_id and auth.role != "admin":
+        invited = db.query(MeetingInvitation).filter(MeetingInvitation.meeting_id == Meeting.id, MeetingInvitation.user_id == auth.user_id).exists()
+        participated = db.query(ParticipantSession).filter(ParticipantSession.meeting_id == Meeting.id, ParticipantSession.user_id == auth.user_id).exists()
+        visibility = or_(Meeting.owner_id == auth.user_id, invited, participated)
+        if status == "ended":
+            query = query.filter(visibility)
+        elif not status:
+            query = query.filter(or_(Meeting.status != "ended", visibility))
     if status:
         query = query.filter(Meeting.status == status)
     offset = decode_cursor(cursor)
@@ -333,12 +344,13 @@ async def list_meetings(
     items = query.order_by(*ordering).offset(offset).limit(limit + 1).all()
     window = items[:limit]
     next_cursor = encode_cursor(offset + limit) if len(items) > limit else None
-    return MeetingListOut(items=[meeting_out(item, db) for item in window], next_cursor=next_cursor)
+    return MeetingListOut(items=[meeting_out(item, db, user_can_view_meeting_details(db, item, auth.user_id) if auth.user_id else True) for item in window], next_cursor=next_cursor)
 
 
 @router.get("/{code}", response_model=MeetingOut)
-async def get_meeting(meeting: Meeting = Depends(meeting_public), db: Session = Depends(get_db)):
-    return meeting_out(meeting, db)
+async def get_meeting(meeting: Meeting = Depends(meeting_public), db: Session = Depends(get_db), auth: Auth | None = Depends(optional_user_auth)):
+    detail_access = bool(auth and (auth.kind == "api_key" or user_can_view_meeting_details(db, meeting, auth.user_id)))
+    return meeting_out(meeting, db, detail_access)
 
 
 @router.post("/{code}/join", response_model=JoinResponse)
@@ -358,10 +370,16 @@ async def join_meeting(
 
     has_host_token = bool(payload.host_token) and verify_secret(payload.host_token, meeting.host_token_hash)
     is_creator = bool(auth and auth.user_id and auth.user_id == meeting.owner_id)
-    is_authenticated_member = bool(auth and auth.user_id and auth.tenant_id == meeting.tenant_id)
+    is_invited_member = False
+    if auth and auth.user_id and auth.tenant_id == meeting.tenant_id:
+        is_invited_member = (
+            db.query(MeetingInvitation.id).filter(MeetingInvitation.meeting_id == meeting.id, MeetingInvitation.user_id == auth.user_id).first() is not None
+            or db.query(ParticipantSession.id).filter(ParticipantSession.meeting_id == meeting.id, ParticipantSession.user_id == auth.user_id).first() is not None
+        )
+    can_join_without_password = has_host_token or is_creator or is_invited_member
     if meeting.locked and not (has_host_token or is_creator):
         raise AppError("meeting_locked", "会议已锁定，无法加入", 423)
-    if not (has_host_token or is_creator or is_authenticated_member) and meeting.password_hash and not verify_secret(payload.password, meeting.password_hash):
+    if not can_join_without_password and meeting.password_hash and not verify_secret(payload.password, meeting.password_hash):
         raise AppError("invalid_password", "会议密码错误", 403)
 
     meeting_password = ""
@@ -435,6 +453,7 @@ async def join_meeting(
             tenant_id=tenant.id,
             meeting_id=meeting.id,
             identity=identity,
+            user_id=auth.user_id if auth else None,
             display_name=payload.display_name,
             role=role,
             client=payload.client,

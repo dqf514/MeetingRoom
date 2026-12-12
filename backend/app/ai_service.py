@@ -1,7 +1,10 @@
 import asyncio
+import base64
 import json
 import logging
 import os
+from pathlib import Path
+import subprocess
 import tempfile
 import time
 
@@ -10,7 +13,7 @@ import httpx
 from . import storage
 from .db import SessionLocal
 from .errors import AppError
-from .models import AIModel, AIUsage, Meeting, MeetingActivity, Recording, SystemSetting
+from .models import AIModel, AIUsage, ChatMessage, Meeting, MeetingActivity, ParticipantSession, Recording, SystemSetting
 from .security import decrypt
 from .settings_service import get_system_settings
 
@@ -151,72 +154,220 @@ def _record_usage(db, config: AIModel, purpose: str, status: str, latency_ms: in
     ))
 
 
-def _transcribe(config: AIModel, path: str, db=None, recording_id: str | None = None) -> str:
+AUDIO_CHUNK_SECONDS = 20 * 60
+MAX_SCREENSHOTS = 6
+
+
+def _timestamp(seconds: float) -> str:
+    total = max(0, round(seconds))
+    return f"{total // 3600:02d}:{total % 3600 // 60:02d}:{total % 60:02d}"
+
+
+def _extract_audio(source_path: str, directory: Path) -> tuple[list[str], list[str]]:
+    output_pattern = str(directory / "audio_%03d.mp3")
+    command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", source_path,
+        "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k",
+        "-f", "segment", "-segment_time", str(AUDIO_CHUNK_SECONDS), "-reset_timestamps", "1", output_pattern,
+    ]
+    try:
+        subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
+        chunks = [str(path) for path in sorted(directory.glob("audio_*.mp3"))]
+        if not chunks:
+            raise RuntimeError("ffmpeg 未生成音频文件")
+        return chunks, []
+    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        logger.warning("录像音频提取失败，回退到原始文件: %s", exc)
+        return [source_path], ["ffmpeg 音频提取未完成，已直接提交原始录像，上传量可能较大"]
+
+
+def _transcribe(config: AIModel, path: str, db=None, recording_id: str | None = None) -> dict:
     started = time.perf_counter()
     try:
-        with open(path, "rb") as media, httpx.Client(timeout=httpx.Timeout(180.0, connect=10.0)) as client:
+        mime_type = "audio/mpeg" if path.lower().endswith(".mp3") else "video/mp4"
+        with open(path, "rb") as media, httpx.Client(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
             response = client.post(
                 _url(config, "audio/transcriptions"),
                 headers=_headers(config),
-                data={"model": config.model, "response_format": "json"},
-                files={"file": (os.path.basename(path), media, "video/mp4")},
+                data={"model": config.model, "response_format": "verbose_json", "timestamp_granularities[]": "segment"},
+                files={"file": (os.path.basename(path), media, mime_type)},
             )
         latency = round((time.perf_counter() - started) * 1000)
         if response.is_error:
             raise RuntimeError(_response_detail(response))
         content_type = response.headers.get("content-type", "")
         data = response.json() if "json" in content_type else {}
+        text = str(data.get("text", "")).strip() if data else response.text.strip()
+        segments = []
+        for item in data.get("segments", []) if data else []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                start = max(0.0, float(item.get("start", 0)))
+                end = max(start, float(item.get("end", start)))
+            except (TypeError, ValueError):
+                continue
+            segment_text = str(item.get("text", "")).strip()
+            if segment_text:
+                segments.append({"start": start, "end": end, "text": segment_text})
+        if not text:
+            text = "\n".join(item["text"] for item in segments)
         if db is not None:
             _record_usage(db, config, "transcription", "success", latency, data, recording_id=recording_id)
-        return str(data.get("text", "")).strip() if data else response.text.strip()
+        return {"text": text, "segments": segments}
     except Exception as exc:
         if db is not None:
             _record_usage(db, config, "transcription", "failed", round((time.perf_counter() - started) * 1000), error=str(exc), recording_id=recording_id)
         raise
 
 
-def _summarize(config: AIModel, content: str, db=None, recording_id: str | None = None) -> str:
+def _transcribe_media(config: AIModel, paths: list[str], db, recording_id: str) -> tuple[str, list[dict]]:
+    segments = []
+    plain_parts = []
+    for index, path in enumerate(paths):
+        result = _transcribe(config, path, db, recording_id)
+        offset = index * AUDIO_CHUNK_SECONDS
+        plain_parts.append(result["text"])
+        for item in result["segments"]:
+            segments.append({**item, "start": item["start"] + offset, "end": item["end"] + offset})
+    if segments:
+        text = "\n".join(f"[{_timestamp(item['start'])} - {_timestamp(item['end'])}] {item['text']}" for item in segments)
+    else:
+        text = "\n".join(part for part in plain_parts if part).strip()
+    return text, segments
+
+
+def _summarize(config: AIModel, content: str, db=None, recording_id: str | None = None, screenshots: list[dict] | None = None) -> tuple[str, bool]:
     prompt = (
         "请根据以下会议资料生成准确、可执行的中文会议纪要，使用 Markdown，包含：\n"
-        "1. 会议概览；2. 关键讨论与结论；3. 行动项（负责人、任务、时间，未提及则标注未明确）；4. 风险与待确认事项；5. 投票与签到结果（如有）。\n"
-        "综合会议信息、协作活动和语音转录，不要编造资料中不存在的人名、决定或日期。\n\n"
-        f"会议资料：\n{content[:30000]}"
+        "1. 会议概览；2. 按发言人整理的关键观点、讨论与结论；3. 行动项（负责人、任务、时间，未提及则标注未明确）；"
+        "4. 风险与待确认事项；5. 投票与签到结果（如有）。\n"
+        "综合会议信息、参会人时间线、聊天与协作活动、带时间戳的语音转录，以及随附的共享画面/白板截图。"
+        "截图只用于理解文档、幻灯片和标记内容，不得根据人脸推断身份。\n"
+        "语音转录不包含可靠的声纹分离。只有自我介绍、明确称呼或聊天等文字证据能够确认时，才使用参会人真实姓名；"
+        "其余使用“发言人 1”“发言人 2”或“未知发言人”，并注明归属待复核。不得根据参会名单猜测声音身份，"
+        "也不要编造资料中不存在的人名、决定、行动项或日期。\n\n"
+        f"会议资料：\n{content[:60000]}"
     )
-    started = time.perf_counter()
+    images = screenshots or []
+    if images:
+        message_content = [{"type": "text", "text": prompt}]
+        for index, image in enumerate(images, 1):
+            message_content.append({"type": "text", "text": f"截图 {index}：{image['author']} 于 {image['created_at']} 保存，文件 {image['name']}"})
+            message_content.append({"type": "image_url", "image_url": {"url": image["data_url"], "detail": "low"}})
+    else:
+        message_content = prompt
+
+    def request(content):
+        started = time.perf_counter()
+        try:
+            data, latency = _chat(config, [{"role": "user", "content": content}])
+            if db is not None:
+                _record_usage(db, config, "minutes", "success", latency, data, recording_id=recording_id)
+            return str(data.get("choices", [{}])[0].get("message", {}).get("content", "")).strip()
+        except Exception as exc:
+            if db is not None:
+                _record_usage(db, config, "minutes", "failed", round((time.perf_counter() - started) * 1000), error=str(exc), recording_id=recording_id)
+            raise
+
+    if not images:
+        return request(message_content), False
     try:
-        data, latency = _chat(config, [{"role": "user", "content": prompt}])
-        if db is not None:
-            _record_usage(db, config, "minutes", "success", latency, data, recording_id=recording_id)
-        return str(data.get("choices", [{}])[0].get("message", {}).get("content", "")).strip()
-    except Exception as exc:
-        if db is not None:
-            _record_usage(db, config, "minutes", "failed", round((time.perf_counter() - started) * 1000), error=str(exc), recording_id=recording_id)
-        raise
+        return request(message_content), True
+    except Exception:
+        logger.warning("多模态纪要生成失败，回退到纯文字: %s", recording_id)
+        return request(prompt), False
 
 
-def _meeting_context(db, recording: Recording) -> str:
+def _meeting_screenshots(db, recording: Recording) -> list[ChatMessage]:
+    query = db.query(ChatMessage).filter(
+        ChatMessage.meeting_id == recording.meeting_id,
+        ChatMessage.kind == "file",
+        ChatMessage.file_key.is_not(None),
+        ChatMessage.mime_type.like("image/%"),
+    )
+    if recording.started_at:
+        query = query.filter(ChatMessage.created_at >= recording.started_at)
+    if recording.ended_at:
+        query = query.filter(ChatMessage.created_at <= recording.ended_at)
+    items = list(reversed(query.order_by(ChatMessage.created_at.desc()).limit(200).all()))
+    if len(items) <= MAX_SCREENSHOTS:
+        return items
+    indices = {round(index * (len(items) - 1) / (MAX_SCREENSHOTS - 1)) for index in range(MAX_SCREENSHOTS)}
+    return [items[index] for index in sorted(indices)]
+
+
+def _load_screenshots(messages: list[ChatMessage], directory: Path) -> tuple[list[dict], list[str]]:
+    screenshots = []
+    failures = 0
+    for index, message in enumerate(messages):
+        suffix = {"image/png": ".png", "image/webp": ".webp"}.get(message.mime_type, ".jpg")
+        source = directory / f"screenshot_{index}{suffix}"
+        converted = directory / f"screenshot_{index}_compressed.jpg"
+        try:
+            storage.download_file(message.file_key, str(source))
+            try:
+                subprocess.run([
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
+                    "-frames:v", "1", "-vf", "scale=1280:720:force_original_aspect_ratio=decrease",
+                    "-q:v", "4", str(converted),
+                ], check=True, capture_output=True, timeout=60)
+                image_path = converted
+                mime_type = "image/jpeg"
+            except (OSError, subprocess.SubprocessError):
+                if source.stat().st_size > 2 * 1024 * 1024 or message.mime_type not in {"image/jpeg", "image/png", "image/webp"}:
+                    raise RuntimeError("截图压缩失败")
+                image_path = source
+                mime_type = message.mime_type
+            encoded = base64.b64encode(image_path.read_bytes()).decode("ascii")
+            screenshots.append({
+                "name": message.file_name or f"截图 {index + 1}",
+                "author": message.author_name,
+                "created_at": message.created_at.isoformat(),
+                "data_url": f"data:{mime_type};base64,{encoded}",
+            })
+        except Exception as exc:
+            failures += 1
+            logger.warning("读取会议截图失败: %s, %s", message.id, exc)
+    warnings = [f"{failures} 张会议截图读取或压缩失败，已跳过"] if failures else []
+    return screenshots, warnings
+
+
+def _meeting_context(db, recording: Recording) -> tuple[str, int]:
     meeting = db.get(Meeting, recording.meeting_id)
     if meeting is None:
-        return ""
-    activities = db.query(MeetingActivity).filter(
-        MeetingActivity.meeting_id == meeting.id,
-        MeetingActivity.kind.in_(["chat", "chat_file", "poll", "poll_vote", "checkin", "checkin_response"]),
-    ).order_by(MeetingActivity.created_at.desc()).limit(200).all()
+        return "", 0
+    sessions = db.query(ParticipantSession).filter(ParticipantSession.meeting_id == meeting.id).order_by(ParticipantSession.joined_at.asc()).limit(500).all()
+    participant_identities = {item.identity for item in sessions}
     lines = [
         f"会议主题：{meeting.title}",
         f"主持人：{meeting.host_name}",
         f"会议说明：{meeting.description or '无'}",
         f"实际开始：{meeting.started_at.isoformat() if meeting.started_at else '未记录'}",
         f"实际结束：{meeting.ended_at.isoformat() if meeting.ended_at else '未记录'}",
-        "协作活动：",
+        f"录制开始：{recording.started_at.isoformat()}",
+        f"录制结束：{recording.ended_at.isoformat() if recording.ended_at else '未记录'}",
+        "参会人及入会时间线（姓名只作为证据，不代表声音身份）：",
     ]
+    for session in sessions[:100]:
+        lines.append(f"- {session.display_name}（{session.role}），入会 {session.joined_at.isoformat()}，离会 {session.left_at.isoformat() if session.left_at else '未记录'}")
+    chats = db.query(ChatMessage).filter(ChatMessage.meeting_id == meeting.id).order_by(ChatMessage.created_at.desc()).limit(200).all()
+    lines.append("聊天与附件：")
+    for chat in reversed(chats):
+        content = chat.file_name if chat.kind == "file" else chat.content
+        lines.append(f"- {chat.created_at.isoformat()} {chat.author_name}: {str(content or '')[:2000]}")
+    activities = db.query(MeetingActivity).filter(
+        MeetingActivity.meeting_id == meeting.id,
+        MeetingActivity.kind.in_(["poll", "poll_vote", "checkin", "checkin_response"]),
+    ).order_by(MeetingActivity.created_at.desc()).limit(200).all()
+    lines.append("投票与签到：")
     for activity in reversed(activities):
         payload = json.dumps(activity.payload or {}, ensure_ascii=False)[:1200]
         lines.append(f"- {activity.created_at.isoformat()} {activity.actor_name} {activity.kind}: {payload}")
-    return "\n".join(lines)[:8000]
+    return "\n".join(lines)[:16000], len(participant_identities)
 
 
-def process_recording_ai(recording_id: str) -> None:
+def process_recording_ai(recording_id: str, force: bool = False) -> None:
     with SessionLocal() as db:
         recording = db.get(Recording, recording_id)
         if recording is None or recording.status != "completed":
@@ -225,40 +376,76 @@ def process_recording_ai(recording_id: str) -> None:
         if not settings.ai_enabled or (not settings.transcription_enabled and not settings.summary_enabled):
             return
         recording.ai_status = "processing"
+        recording.ai_stage = "queued"
         recording.ai_error = None
+        if force:
+            recording.transcript = None
+            recording.transcript_segments = []
+            recording.summary = None
+        recording.ai_metadata = {}
         db.commit()
-        path = None
+        metadata = {"warnings": []}
         try:
-            if settings.transcription_enabled and not recording.transcript:
-                model = resolve_model(db, recording.tenant_id, "transcription")
-                _api_key(model)
-                with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as target:
-                    path = target.name
-                storage.download_file(recording.object_key, path)
-                recording.transcript = _transcribe(model, path, db, recording.id)
-                db.commit()
-            if settings.summary_enabled and recording.transcript:
-                model = resolve_model(db, recording.tenant_id, "minutes")
-                context = _meeting_context(db, recording)
-                recording.summary = _summarize(model, f"{context}\n\n语音转录：\n{recording.transcript}", db, recording.id)
+            context, participant_count = _meeting_context(db, recording)
+            screenshot_messages = _meeting_screenshots(db, recording) if settings.summary_enabled else []
+            metadata.update({"participant_count": participant_count, "screenshot_count": len(screenshot_messages), "screenshots_used": 0, "vision_used": False})
+            with tempfile.TemporaryDirectory(prefix="meetingroom-ai-") as temporary_directory:
+                directory = Path(temporary_directory)
+                if settings.transcription_enabled and (force or not recording.transcript):
+                    recording.ai_stage = "extracting"
+                    db.commit()
+                    source = directory / "recording.mp4"
+                    storage.download_file(recording.object_key, str(source))
+                    audio_paths, warnings = _extract_audio(str(source), directory)
+                    metadata["warnings"].extend(warnings)
+                    metadata["audio_format"] = "mp3" if audio_paths[0].endswith(".mp3") else "mp4"
+                    metadata["audio_chunks"] = len(audio_paths)
+                    recording.ai_metadata = dict(metadata)
+                    recording.ai_stage = "transcribing"
+                    db.commit()
+                    model = resolve_model(db, recording.tenant_id, "transcription")
+                    recording.transcript, recording.transcript_segments = _transcribe_media(model, audio_paths, db, recording.id)
+                    db.commit()
+                elif recording.transcript:
+                    metadata["audio_format"] = "cached"
+                    metadata["audio_chunks"] = 0
+
+                if settings.summary_enabled:
+                    recording.ai_stage = "analyzing"
+                    recording.ai_metadata = dict(metadata)
+                    db.commit()
+                    model = resolve_model(db, recording.tenant_id, "minutes")
+                    screenshots = []
+                    if model.supports_vision and screenshot_messages:
+                        screenshots, warnings = _load_screenshots(screenshot_messages, directory)
+                        metadata["warnings"].extend(warnings)
+                        metadata["screenshots_used"] = len(screenshots)
+                    elif screenshot_messages:
+                        metadata["warnings"].append("默认纪要模型未启用图像输入，已仅使用文字资料")
+                    content = f"{context}\n\n语音转录（时间戳为录像内近似时间）：\n{recording.transcript or '无可用语音转录'}"
+                    summary, vision_used = _summarize(model, content, db, recording.id, screenshots)
+                    if not summary:
+                        raise RuntimeError("模型未返回会议纪要内容")
+                    recording.summary = summary
+                    metadata["vision_used"] = vision_used
+                    if screenshots and not vision_used:
+                        metadata["warnings"].append("图像分析调用未成功，已回退为纯文字纪要")
+            recording.ai_metadata = dict(metadata)
             recording.ai_status = "completed"
+            recording.ai_stage = "completed"
             db.commit()
         except Exception as exc:
+            recording.ai_metadata = dict(metadata)
             recording.ai_status = "failed"
+            recording.ai_stage = "failed"
             recording.ai_error = str(exc)[:500]
             db.commit()
             logger.warning("AI 会议内容处理失败: %s, %s", recording_id, exc)
-        finally:
-            if path:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
 
 
-def schedule_recording_ai(recording_id: str) -> None:
+def schedule_recording_ai(recording_id: str, force: bool = False) -> None:
     async def run() -> None:
-        await asyncio.to_thread(process_recording_ai, recording_id)
+        await asyncio.to_thread(process_recording_ai, recording_id, force)
 
     task = asyncio.create_task(run())
     AI_TASKS.add(task)

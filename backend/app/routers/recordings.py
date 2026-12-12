@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, Response
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from .. import lk, storage
@@ -17,7 +18,7 @@ from ..deps import (
 )
 from ..errors import AppError
 from ..events import emit
-from ..models import Meeting, Recording, Tenant, new_id, utcnow
+from ..models import Meeting, MeetingInvitation, ParticipantSession, Recording, Tenant, new_id, utcnow
 from ..pagination import decode_cursor, encode_cursor
 from ..schemas import RecordingCreate, RecordingListOut, RecordingOut
 from ..settings_service import get_system_settings
@@ -40,8 +41,11 @@ def recording_out(recording: Recording, meeting_code: str, download_url: str | N
         error=recording.error,
         deleted_at=recording.deleted_at,
         transcript=recording.transcript,
+        transcript_segments=recording.transcript_segments or [],
         summary=recording.summary,
         ai_status=recording.ai_status,
+        ai_stage=recording.ai_stage,
+        ai_metadata=recording.ai_metadata or {},
         ai_error=recording.ai_error,
         download_url=download_url,
     )
@@ -133,6 +137,10 @@ async def list_recordings(
 ):
     query = db.query(Recording, Meeting.meeting_code).join(Meeting, Recording.meeting_id == Meeting.id)
     query = query.filter(Recording.tenant_id == auth.tenant_id, Recording.status != "deleted")
+    if auth.user_id:
+        invited = db.query(MeetingInvitation).filter(MeetingInvitation.meeting_id == Meeting.id, MeetingInvitation.user_id == auth.user_id).exists()
+        participated = db.query(ParticipantSession).filter(ParticipantSession.meeting_id == Meeting.id, ParticipantSession.user_id == auth.user_id).exists()
+        query = query.filter(or_(Meeting.owner_id == auth.user_id, invited, participated))
     if meeting_code:
         query = query.filter(Meeting.meeting_code == meeting_code)
     if status:
@@ -178,10 +186,13 @@ async def generate_recording_ai(recording: Recording = Depends(recording_admin),
     settings = get_system_settings(db, recording.tenant_id)
     if not settings.ai_enabled or (not settings.transcription_enabled and not settings.summary_enabled):
         raise AppError("ai_disabled", "请先在 AI 与模型页面启用 AI 处理", 422)
+    if recording.ai_status == "processing":
+        raise AppError("ai_processing", "该录制正在生成 AI 会议纪要，请稍候", 409)
     recording.ai_status = "processing"
+    recording.ai_stage = "queued"
     recording.ai_error = None
     db.commit()
-    schedule_recording_ai(recording.id)
+    schedule_recording_ai(recording.id, force=True)
     return {"ok": True}
 
 

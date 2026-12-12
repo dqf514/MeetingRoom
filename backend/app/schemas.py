@@ -43,6 +43,7 @@ class MeetingOut(BaseModel):
     email_reminder: bool
     desktop_reminder: bool
     join_url: str
+    can_view_details: bool = True
 
 
 class MeetingCreatedOut(MeetingOut):
@@ -239,8 +240,11 @@ class RecordingOut(BaseModel):
     error: str | None
     deleted_at: OptionalUtcDatetime
     transcript: str | None
+    transcript_segments: list[dict] = Field(default_factory=list)
     summary: str | None
     ai_status: str
+    ai_stage: str = "idle"
+    ai_metadata: dict = Field(default_factory=dict)
     ai_error: str | None
     download_url: str | None = None
 
@@ -352,6 +356,7 @@ class AIModelCreate(BaseModel):
     api_key: str = Field(min_length=1, max_length=512)
     model: str = Field(min_length=1, max_length=128)
     enabled: bool = True
+    supports_vision: bool = False
     default_minutes: bool = False
     default_transcription: bool = False
     default_assistant: bool = False
@@ -364,6 +369,7 @@ class AIModelPatch(BaseModel):
     api_key: str | None = Field(default=None, max_length=512)
     model: str | None = Field(default=None, min_length=1, max_length=128)
     enabled: bool | None = None
+    supports_vision: bool | None = None
     default_minutes: bool | None = None
     default_transcription: bool | None = None
     default_assistant: bool | None = None
@@ -376,6 +382,7 @@ class AIModelOut(BaseModel):
     base_url: str
     model: str
     enabled: bool
+    supports_vision: bool
     api_key_configured: bool
     default_minutes: bool
     default_transcription: bool

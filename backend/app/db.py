@@ -88,12 +88,21 @@ def apply_schema_updates() -> None:
             "transcription_enabled": "BOOLEAN DEFAULT 1",
             "summary_enabled": "BOOLEAN DEFAULT 1",
         },
+        "participant_sessions": {
+            "user_id": "VARCHAR(32)",
+        },
         "recordings": {
             "deleted_at": "DATETIME",
             "transcript": "TEXT",
+            "transcript_segments": "JSON DEFAULT '[]'",
             "summary": "TEXT",
             "ai_status": "VARCHAR(16) DEFAULT 'idle'",
+            "ai_stage": "VARCHAR(24) DEFAULT 'idle'",
+            "ai_metadata": "JSON DEFAULT '{}'",
             "ai_error": "TEXT",
+        },
+        "ai_models": {
+            "supports_vision": "BOOLEAN DEFAULT 0",
         },
     }
     with engine.begin() as connection:
@@ -107,6 +116,7 @@ def apply_schema_updates() -> None:
         connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_meetings_scheduled_start_at ON meetings (scheduled_start_at)")
         connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_meetings_series_id ON meetings (series_id)")
         connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_meetings_empty_since ON meetings (empty_since)")
+        connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_participant_sessions_user_id ON participant_sessions (user_id)")
 
 
 def get_db():

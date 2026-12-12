@@ -166,6 +166,7 @@ class ParticipantSession(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     meeting_id: Mapped[str] = mapped_column(ForeignKey("meetings.id"), index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     identity: Mapped[str] = mapped_column(String(128))
     display_name: Mapped[str] = mapped_column(String(100))
     role: Mapped[str] = mapped_column(String(16), default="participant")
@@ -191,8 +192,11 @@ class Recording(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcript_segments: Mapped[list[dict]] = mapped_column(JSON, default=list)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_status: Mapped[str] = mapped_column(String(16), default="idle")
+    ai_stage: Mapped[str] = mapped_column(String(24), default="idle")
+    ai_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
     ai_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
@@ -273,6 +277,7 @@ class AIModel(Base):
     api_key_enc: Mapped[str] = mapped_column(Text, default="")
     model: Mapped[str] = mapped_column(String(128))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    supports_vision: Mapped[bool] = mapped_column(Boolean, default=False)
     default_minutes: Mapped[bool] = mapped_column(Boolean, default=False)
     default_transcription: Mapped[bool] = mapped_column(Boolean, default=False)
     default_assistant: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -45,6 +45,7 @@ export type Meeting = {
   email_reminder: boolean;
   desktop_reminder: boolean;
   join_url: string; // absolute URL of the web meeting page
+  can_view_details: boolean;
 };
 
 export type MeetingCreated = Meeting & { password: string; host_token: string; invited_count: number };
@@ -83,8 +84,19 @@ export type Recording = {
   error: string | null;
   deleted_at: string | null;
   transcript: string | null;
+  transcript_segments: { start: number; end: number; text: string }[];
   summary: string | null;
   ai_status: 'idle' | 'processing' | 'completed' | 'failed';
+  ai_stage: 'idle' | 'queued' | 'extracting' | 'transcribing' | 'analyzing' | 'completed' | 'failed';
+  ai_metadata: {
+    audio_format?: string;
+    audio_chunks?: number;
+    screenshot_count?: number;
+    screenshots_used?: number;
+    participant_count?: number;
+    vision_used?: boolean;
+    warnings?: string[];
+  };
   ai_error: string | null;
   download_url: string | null; // presigned, present on detail endpoint only
 };
@@ -212,6 +224,7 @@ export type AIModel = {
   base_url: string;
   model: string;
   enabled: boolean;
+  supports_vision: boolean;
   api_key_configured: boolean;
   default_minutes: boolean;
   default_transcription: boolean;
@@ -227,6 +240,7 @@ export type AIModelInput = {
   api_key?: string;
   model: string;
   enabled: boolean;
+  supports_vision: boolean;
   default_minutes: boolean;
   default_transcription: boolean;
   default_assistant: boolean;

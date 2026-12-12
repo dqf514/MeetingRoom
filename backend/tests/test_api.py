@@ -6,10 +6,12 @@ import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from app.ai_service import process_recording_ai
+import httpx
+
+from app.ai_service import _extract_audio, _meeting_context, _meeting_screenshots, _summarize, _transcribe, process_recording_ai
 from app.db import SessionLocal
 from app.maintenance import close_empty_meetings, purge_deleted_recordings
-from app.models import AIModel, AIUsage, AuditLog, Meeting, MeetingReminder, ParticipantSession, Recording, SystemSetting, utcnow
+from app.models import AIModel, AIUsage, AuditLog, ChatMessage, Meeting, MeetingReminder, ParticipantSession, Recording, SystemSetting, utcnow
 from app.reminder_service import process_due_reminders
 from app.routers.webhooks import _handle_livekit_event
 from app.security import client_ip, encrypt, sign
@@ -877,14 +879,111 @@ def test_ai_transcript_and_summary_are_saved(client, staff_headers, monkeypatch)
         db.commit()
 
     monkeypatch.setattr("app.ai_service.storage.download_file", lambda key, path: None)
-    monkeypatch.setattr("app.ai_service._transcribe", lambda *_args: "会议转录内容")
-    monkeypatch.setattr("app.ai_service._summarize", lambda *_args: "会议摘要与行动项")
+    monkeypatch.setattr("app.ai_service._extract_audio", lambda *_args: (["recording.mp3"], []))
+    monkeypatch.setattr("app.ai_service._transcribe_media", lambda *_args: ("[00:00:00 - 00:00:03] 会议转录内容", [{"start": 0, "end": 3, "text": "会议转录内容"}]))
+    monkeypatch.setattr("app.ai_service._summarize", lambda *_args: ("会议摘要与行动项", False))
     process_recording_ai(recording_id)
     with SessionLocal() as db:
         recording = db.get(Recording, recording_id)
         assert recording.ai_status == "completed"
-        assert recording.transcript == "会议转录内容"
+        assert recording.transcript == "[00:00:00 - 00:00:03] 会议转录内容"
+        assert recording.transcript_segments == [{"start": 0, "end": 3, "text": "会议转录内容"}]
         assert recording.summary == "会议摘要与行动项"
+        assert recording.ai_stage == "completed"
+        assert recording.ai_metadata["participant_count"] == 1
+
+
+def test_audio_extraction_compresses_and_chunks_media(monkeypatch, tmp_path):
+    commands = []
+
+    def fake_ffmpeg(command, **_kwargs):
+        commands.append(command)
+        for index in range(2):
+            (tmp_path / f"audio_{index:03d}.mp3").write_bytes(b"mp3")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("app.ai_service.subprocess.run", fake_ffmpeg)
+    paths, warnings = _extract_audio("meeting.mp4", tmp_path)
+    assert len(paths) == 2 and all(path.endswith(".mp3") for path in paths)
+    assert warnings == []
+    assert "-ac" in commands[0] and "1" in commands[0]
+    assert "16000" in commands[0] and "1200" in commands[0]
+
+
+def test_transcription_requests_segments_from_compressed_audio(monkeypatch, tmp_path):
+    media_path = tmp_path / "audio_000.mp3"
+    media_path.write_bytes(b"compressed-audio")
+    captured = {}
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def post(self, _url, **kwargs):
+            captured.update(kwargs)
+            return httpx.Response(200, json={"text": "你好", "segments": [{"start": 0.2, "end": 1.8, "text": " 你好 "}]}, headers={"content-type": "application/json"})
+
+    monkeypatch.setattr("app.ai_service.httpx.Client", FakeClient)
+    monkeypatch.setattr("app.ai_service._api_key", lambda _config: "secret")
+    model = AIModel(tenant_id="tenant", name="转录", base_url="https://api.example.com/v1", model="whisper-1")
+    result = _transcribe(model, str(media_path))
+    assert captured["data"]["response_format"] == "verbose_json"
+    assert captured["data"]["timestamp_granularities[]"] == "segment"
+    assert captured["files"]["file"][0] == "audio_000.mp3"
+    assert captured["files"]["file"][2] == "audio/mpeg"
+    assert result == {"text": "你好", "segments": [{"start": 0.2, "end": 1.8, "text": "你好"}]}
+
+
+def test_audio_extraction_falls_back_to_original_media(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.ai_service.subprocess.run", lambda *_args, **_kwargs: (_ for _ in ()).throw(FileNotFoundError("ffmpeg")))
+    paths, warnings = _extract_audio("meeting.mp4", tmp_path)
+    assert paths == ["meeting.mp4"]
+    assert "原始录像" in warnings[0]
+
+
+def test_vision_summary_falls_back_to_text(monkeypatch):
+    calls = []
+
+    def fake_chat(_config, messages):
+        calls.append(messages)
+        if len(calls) == 1:
+            raise RuntimeError("vision unsupported")
+        return {"choices": [{"message": {"content": "纯文字纪要"}}]}, 20
+
+    monkeypatch.setattr("app.ai_service._chat", fake_chat)
+    model = AIModel(tenant_id="tenant", name="测试模型", base_url="https://api.example.com/v1", model="test")
+    screenshots = [{"name": "mark.jpg", "author": "张三", "created_at": "2026-01-01T00:00:00", "data_url": "data:image/jpeg;base64,AAAA"}]
+    summary, vision_used = _summarize(model, "参会人：张三\n转录：讨论发布计划", screenshots=screenshots)
+    assert summary == "纯文字纪要" and vision_used is False
+    assert len(calls) == 2
+    assert isinstance(calls[0][0]["content"], list)
+    assert calls[1][0]["content"].startswith("请根据以下会议资料")
+    assert "不得根据参会名单猜测声音身份" in calls[1][0]["content"]
+
+
+def test_meeting_ai_context_includes_people_chat_and_screenshots(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers)
+    client.post(f"/api/v1/meetings/{meeting['meeting_code']}/join", json={"password": meeting["password"], "display_name": "张三"})
+    with SessionLocal() as db:
+        tenant_id = db.get(Meeting, meeting["id"]).tenant_id
+        recording = Recording(tenant_id=tenant_id, meeting_id=meeting["id"], egress_id="EG_AI_CONTEXT", status="completed", object_key="meeting.mp4")
+        db.add(recording)
+        db.flush()
+        db.add(ChatMessage(tenant_id=tenant_id, meeting_id=meeting["id"], author_identity="person", author_name="张三", kind="text", content="下周发布"))
+        db.add(ChatMessage(tenant_id=tenant_id, meeting_id=meeting["id"], author_identity="person", author_name="张三", kind="file", content="会议截图.jpg", file_key="chat/screenshot.jpg", file_name="会议截图.jpg", mime_type="image/jpeg"))
+        db.commit()
+        context, participant_count = _meeting_context(db, recording)
+        screenshots = _meeting_screenshots(db, recording)
+        assert participant_count == 1
+        assert "张三" in context and "下周发布" in context
+        assert "姓名只作为证据，不代表声音身份" in context
+        assert len(screenshots) == 1 and screenshots[0].file_key == "chat/screenshot.jpg"
 
 
 def test_invalid_pagination_cursor_is_rejected(client, staff_headers):
@@ -996,7 +1095,6 @@ def test_operator_can_manage_meetings_but_not_advanced_settings(client, staff_he
 
 
 def test_logged_in_member_joins_without_password_and_uses_account_name(client, staff_headers):
-    meeting = create_meeting_for(client, staff_headers)
     created = client.post(
         "/api/v1/users",
         headers=staff_headers,
@@ -1004,6 +1102,7 @@ def test_logged_in_member_joins_without_password_and_uses_account_name(client, s
     )
     assert created.status_code == 201
     member_headers = login_headers(client, "join_member", "member-password")
+    meeting = client.post("/api/v1/meetings", headers=staff_headers, json={"title": "邀请登录成员", "host_name": "主持人", "participant_user_ids": [created.json()["id"]]}).json()
 
     rejected = client.post(f"/api/v1/meetings/{meeting['meeting_code']}/join", json={"password": "", "display_name": "访客"})
     assert rejected.status_code == 403
@@ -1039,8 +1138,8 @@ def test_operator_cannot_manage_another_users_meeting(client, staff_headers):
         assert response.status_code == 403
         assert response.json()["error"]["code"] == "meeting_manage_forbidden"
 
-    assert client.get(f"/api/v1/meetings/{code}/recordings", headers=operator_headers).status_code == 200
-    assert client.get(f"/api/v1/meetings/{code}/activities", headers=operator_headers).status_code == 200
+    assert client.get(f"/api/v1/meetings/{code}/recordings", headers=operator_headers).status_code == 403
+    assert client.get(f"/api/v1/meetings/{code}/activities", headers=operator_headers).status_code == 403
     updated = client.patch(f"/api/v1/meetings/{code}", headers=staff_headers, json={"title": "高级管理员修改"})
     assert updated.status_code == 200, updated.text
     assert updated.json()["title"] == "高级管理员修改"
@@ -1492,3 +1591,46 @@ def test_rejoin_restores_vote_and_checkin_state_with_stable_client_id(client, st
     assert state.json()["active_checkin"]["responded"] is True
     assert client.post(f"/api/v1/meetings/{code}/polls/{poll_id}/votes", headers={"X-Participant-Token": second_token}, json={"option_index": 1}).status_code == 409
     assert client.post(f"/api/v1/meetings/{code}/checkin/{checkin_id}", headers={"X-Participant-Token": second_token}).status_code == 409
+
+
+def test_login_alone_does_not_bypass_other_meeting_password(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers, "密码隔离会议")
+    created = client.post("/api/v1/users", headers=staff_headers, json={"username": "privacy_admin", "display_name": "隐私管理员", "password": "privacy-password", "role": "admin"})
+    assert created.status_code == 201
+    admin_headers = login_headers(client, "privacy_admin", "privacy-password")
+    rejected = client.post(f"/api/v1/meetings/{meeting['meeting_code']}/join", headers=admin_headers, json={"password": "", "display_name": "未受邀管理员"})
+    assert rejected.status_code == 403
+    assert rejected.json()["error"]["code"] == "invalid_password"
+    accepted = client.post(f"/api/v1/meetings/{meeting['meeting_code']}/join", headers=admin_headers, json={"password": meeting["password"], "display_name": "凭密码入会"})
+    assert accepted.status_code == 200, accepted.text
+
+
+def test_history_and_details_require_invitation_or_participation_even_for_admin(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers, "历史隐私会议")
+    other_admin = client.post("/api/v1/users", headers=staff_headers, json={"username": "history_admin", "display_name": "其他管理员", "password": "history-password", "role": "admin"}).json()
+    invited_user = client.post("/api/v1/users", headers=staff_headers, json={"username": "history_guest", "display_name": "受邀用户", "password": "guest-password", "role": "operator"}).json()
+    other_headers = login_headers(client, "history_admin", "history-password")
+    invited_headers = login_headers(client, "history_guest", "guest-password")
+    invited_meeting = client.post("/api/v1/meetings", headers=staff_headers, json={"title": "受邀历史会议", "host_name": "主持人", "participant_user_ids": [invited_user["id"]]}).json()
+    for code in (meeting["meeting_code"], invited_meeting["meeting_code"]):
+        assert client.post(f"/api/v1/meetings/{code}/join", json={"password": next(item["password"] for item in (meeting, invited_meeting) if item["meeting_code"] == code), "display_name": "创建者", "host_token": next(item["host_token"] for item in (meeting, invited_meeting) if item["meeting_code"] == code)}).status_code == 200
+        assert client.post(f"/api/v1/meetings/{code}/end", headers=staff_headers).status_code == 200
+
+    active_meeting = create_meeting_for(client, staff_headers, "未受邀密码校验")
+    assert client.post(f"/api/v1/meetings/{active_meeting['meeting_code']}/join", headers=invited_headers, json={"password": "", "display_name": "未受邀用户"}).status_code == 403
+    basic = client.get(f"/api/v1/meetings/{meeting['meeting_code']}", headers=other_headers)
+    assert basic.status_code == 200
+    assert basic.json()["can_view_details"] is False
+    for path in (f"/api/v1/meetings/{meeting['meeting_code']}/activities", f"/api/v1/meetings/{meeting['meeting_code']}/recordings"):
+        assert client.get(path, headers=other_headers).status_code == 403
+        assert client.get(path, headers=invited_headers).status_code == 403
+
+    owner_history = client.get("/api/v1/meetings", headers=staff_headers, params={"status": "ended", "limit": 100}).json()["items"]
+    other_history = client.get("/api/v1/meetings", headers=other_headers, params={"status": "ended", "limit": 100}).json()["items"]
+    invited_history = client.get("/api/v1/meetings", headers=invited_headers, params={"status": "ended", "limit": 100}).json()["items"]
+    assert any(item["meeting_code"] == meeting["meeting_code"] for item in owner_history)
+    admin_entry = next(item for item in other_history if item["meeting_code"] == meeting["meeting_code"])
+    assert admin_entry["can_view_details"] is False
+    assert all(item["meeting_code"] != meeting["meeting_code"] for item in invited_history)
+    assert any(item["meeting_code"] == invited_meeting["meeting_code"] for item in invited_history)
+    assert client.get(f"/api/v1/meetings/{invited_meeting['meeting_code']}/activities", headers=invited_headers).status_code == 200

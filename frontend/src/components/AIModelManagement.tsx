@@ -14,7 +14,7 @@ const PROVIDERS = [
   { value: 'custom', label: 'OpenAI 兼容接口', base: '', model: '' },
 ];
 const PURPOSE_LABELS: Record<string, string> = { minutes: '会议纪要', transcription: '语音转录', assistant: 'AI 助手', test: '连接测试' };
-const EMPTY_FORM: AIModelInput = { name: '', provider: 'openai', base_url: PROVIDERS[0].base, model: PROVIDERS[0].model, enabled: true, default_minutes: false, default_transcription: false, default_assistant: false };
+const EMPTY_FORM: AIModelInput = { name: '', provider: 'openai', base_url: PROVIDERS[0].base, model: PROVIDERS[0].model, enabled: true, supports_vision: false, default_minutes: false, default_transcription: false, default_assistant: false };
 
 function settingsPayload(settings: SystemSettings) {
   return {
@@ -95,6 +95,7 @@ export function AIModelManagement({ token }: { token: string }) {
       base_url: model.base_url,
       model: model.model,
       enabled: model.enabled,
+      supports_vision: model.supports_vision,
       default_minutes: model.default_minutes,
       default_transcription: model.default_transcription,
       default_assistant: model.default_assistant,
@@ -191,7 +192,7 @@ export function AIModelManagement({ token }: { token: string }) {
         <Panel title="模型配置" description="每种用途使用一个默认模型；密钥加密保存在服务端，不会返回浏览器" actions={<Button variant="confirm" size="sm" icon={<Plus aria-hidden="true" className="h-4 w-4" />} onClick={() => openEditor('new')}>添加模型</Button>} bodyClassName="p-0">
           {!models.length ? <EmptyHint>尚未配置模型，请先添加会议纪要或语音转录模型</EmptyHint> : <div className="divide-y divide-line">{models.map((model) => <article key={model.id} className="flex flex-col gap-4 p-4 lg:flex-row lg:items-center">
             <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${model.enabled ? 'bg-confirm/10 text-link' : 'bg-panel-2 text-ink-faint'}`}><Sparkles aria-hidden="true" className="h-5 w-5" /></span>
-            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-ink">{model.name}</h3><Badge tone={model.enabled ? 'ok' : 'muted'}>{model.enabled ? '启用' : '停用'}</Badge>{(['default_minutes', 'default_transcription', 'default_assistant'] as const).filter((key) => model[key]).map((key) => <Badge key={key} tone="info">默认{PURPOSE_LABELS[key.replace('default_', '')]}</Badge>)}</div><p className="mt-1 truncate font-mono text-xs text-ink-dim">{model.model} · {model.base_url}</p></div>
+            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-ink">{model.name}</h3><Badge tone={model.enabled ? 'ok' : 'muted'}>{model.enabled ? '启用' : '停用'}</Badge>{model.supports_vision ? <Badge tone="muted">图像输入</Badge> : null}{(['default_minutes', 'default_transcription', 'default_assistant'] as const).filter((key) => model[key]).map((key) => <Badge key={key} tone="info">默认{PURPOSE_LABELS[key.replace('default_', '')]}</Badge>)}</div><p className="mt-1 truncate font-mono text-xs text-ink-dim">{model.model} · {model.base_url}</p></div>
             <div className="flex flex-wrap gap-2"><Button variant="subtle" size="xs" busy={testingId === model.id} icon={<TestTube2 aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => void test(model)}>测试</Button><Button variant="subtle" size="xs" icon={<Pencil aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => openEditor(model)}>编辑</Button><Button variant="danger" size="xs" icon={<Trash2 aria-hidden="true" className="h-3.5 w-3.5" />} onClick={() => setDeleting(model)}>删除</Button></div>
           </article>)}</div>}
         </Panel>
@@ -211,6 +212,7 @@ export function AIModelManagement({ token }: { token: string }) {
           <div className="grid gap-4 sm:grid-cols-2"><Field label="配置名称"><input className={inputClass} value={form.name} maxLength={128} placeholder="例如：会议纪要主模型" onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field><Field label="服务商"><select className={inputClass} value={form.provider} onChange={(event) => { const provider = PROVIDERS.find((item) => item.value === event.target.value); setForm({ ...form, provider: event.target.value, ...(provider?.base ? { base_url: provider.base, model: provider.model } : {}) }); }}>{PROVIDERS.map((provider) => <option key={provider.value} value={provider.value}>{provider.label}</option>)}</select></Field></div>
           <Field label="接口地址" hint="OpenAI 兼容 API 的根地址"><input className={inputClass} type="url" value={form.base_url} placeholder="https://api.example.com/v1" onChange={(event) => setForm({ ...form, base_url: event.target.value })} /></Field>
           <div className="grid gap-4 sm:grid-cols-2"><Field label="模型标识"><input className={inputClass} value={form.model} placeholder="gpt-4o-mini" onChange={(event) => setForm({ ...form, model: event.target.value })} /></Field><Field label="API Key" hint={editing !== 'new' ? '留空则保留原密钥' : '仅保存在服务端'}><PasswordInput autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} /></Field></div>
+          <label className="flex min-h-11 cursor-pointer items-start gap-2 rounded-xl border border-line px-3 py-3 text-sm text-ink"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-confirm" checked={form.supports_vision} onChange={(event) => setForm({ ...form, supports_vision: event.target.checked })} /><span><span className="block font-medium">支持图像输入</span><span className="mt-0.5 block text-xs leading-5 text-ink-dim">生成纪要时分析会议截图；接口不兼容时会自动退回纯文字</span></span></label>
           <fieldset><legend className="mb-2 text-sm font-medium text-ink">设为默认用途</legend><div className="grid gap-2 sm:grid-cols-3">{(['default_minutes', 'default_transcription', 'default_assistant'] as const).map((key) => <label key={key} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-line px-3 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={form[key]} disabled={!form.enabled} onChange={(event) => setForm({ ...form, [key]: event.target.checked })} />{PURPOSE_LABELS[key.replace('default_', '')]}</label>)}</div></fieldset>
           <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-confirm" checked={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.checked, ...(event.target.checked ? {} : { default_minutes: false, default_transcription: false, default_assistant: false }) })} />启用此模型</label>
           {error ? <ErrorText>{error}</ErrorText> : null}
