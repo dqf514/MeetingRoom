@@ -13,6 +13,7 @@ from app.ai_providers import max_audio_seconds
 from app.ai_service import _extract_audio, _meeting_context, _meeting_screenshots, _summarize, _transcribe, discover_models, process_meeting_ai, process_recording_ai, test_model_connection as check_model_connection
 from app.db import SessionLocal
 from app.maintenance import close_empty_meetings, purge_deleted_recordings
+from app.minutes_service import screenshot_gallery_html
 from app.models import AIModel, AIUsage, AuditLog, ChatMessage, Meeting, MeetingReminder, ParticipantSession, Recording, SystemSetting, utcnow
 from app.reminder_service import process_due_reminders
 from app.routers.webhooks import _handle_livekit_event
@@ -1235,6 +1236,8 @@ def test_vision_summary_falls_back_to_text(monkeypatch):
     assert summary == "纯文字纪要" and vision_used is False
     assert len(calls) == 2
     assert isinstance(calls[0][0]["content"], list)
+    assert "会议演示与截图分析" in calls[0][0]["content"][0]["text"]
+    assert calls[0][0]["content"][2]["image_url"]["detail"] == "high"
     assert calls[1][0]["content"].startswith("请根据以下会议资料")
     assert "不得根据参会名单猜测声音身份" in calls[1][0]["content"]
 
@@ -1256,6 +1259,70 @@ def test_meeting_ai_context_includes_people_chat_and_screenshots(client, staff_h
         assert "张三" in context and "下周发布" in context
         assert "姓名只作为证据，不代表声音身份" in context
         assert len(screenshots) == 1 and screenshots[0].file_key == "chat/screenshot.jpg"
+
+
+def test_summary_embeds_screenshots_without_vision_model(client, staff_headers, monkeypatch):
+    meeting, recording_id = completed_recording_fixture(client, staff_headers)
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        recording.started_at = utcnow() - timedelta(minutes=5)
+        recording.ended_at = utcnow()
+        settings = db.get(SystemSetting, recording.tenant_id)
+        settings.transcription_enabled = False
+        settings.auto_transcription_enabled = False
+        db.add(ChatMessage(
+            tenant_id=recording.tenant_id,
+            meeting_id=meeting["id"],
+            author_identity="presenter",
+            author_name="张三",
+            kind="file",
+            content="演示截图.jpg",
+            file_key="chat/presentation.jpg",
+            file_name="演示截图.jpg",
+            mime_type="image/jpeg",
+            created_at=utcnow() - timedelta(minutes=1),
+        ))
+        db.commit()
+
+    data_url = "data:image/jpeg;base64," + base64.b64encode(b"compressed-presentation").decode("ascii")
+    screenshots = [{"name": "演示截图.jpg", "author": "张三", "created_at": "2026-12-12T10:00:00", "data_url": data_url}]
+    monkeypatch.setattr("app.ai_service._load_screenshots", lambda *_args: (screenshots, []))
+    summarize_calls = []
+
+    def fake_summarize(*args):
+        summarize_calls.append(args)
+        return "## 会议概览\n- 已结合文字资料总结", False
+
+    monkeypatch.setattr("app.ai_service._summarize", fake_summarize)
+    process_recording_ai(recording_id, automatic=True)
+    assert summarize_calls[0][4] == []
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        assert recording.ai_status == "completed"
+        assert recording.ai_metadata["screenshots_embedded"] == 1
+        assert recording.ai_metadata["screenshots_used"] == 0
+        assert "截图已嵌入纪要" in recording.ai_metadata["warnings"][0]
+        assert 'class="screenshot-gallery"' in recording.summary_html
+        assert data_url in recording.summary_html
+
+    online = client.get(f"/api/v1/recordings/{recording_id}/minutes", headers=staff_headers)
+    assert online.status_code == 200
+    assert "会议演示与截图" in online.json()["summary_html"]
+    document = client.get(f"/api/v1/recordings/{recording_id}/minutes/html", headers=staff_headers)
+    assert document.status_code == 200
+    assert "img-src data:" in document.headers["content-security-policy"]
+    assert data_url in document.text
+
+
+def test_screenshot_gallery_escapes_metadata_and_rejects_remote_images():
+    gallery = screenshot_gallery_html([
+        {"name": '<img src=x onerror="alert(1)">', "author": "<张三>", "created_at": "2026-12-12", "data_url": "data:image/png;base64,AAAA"},
+        {"name": "远程图片", "author": "李四", "created_at": "2026-12-12", "data_url": "https://example.com/private.png"},
+    ])
+    assert gallery.count("<figure>") == 1
+    assert "&lt;img src=x onerror=" in gallery
+    assert "<张三>" not in gallery
+    assert "https://example.com/private.png" not in gallery
 
 
 def test_invalid_pagination_cursor_is_rejected(client, staff_headers):

@@ -17,7 +17,7 @@ from . import storage
 from .ai_providers import max_audio_seconds, provider_adapter, supports_transcription, transcription_options
 from .db import SessionLocal
 from .errors import AppError
-from .minutes_service import markdown_to_html
+from .minutes_service import markdown_to_html, screenshot_gallery_html
 from .models import AIModel, AIUsage, ChatMessage, Meeting, MeetingActivity, ParticipantSession, Recording, SystemSetting
 from .security import decrypt
 from .settings_service import get_system_settings
@@ -325,10 +325,17 @@ def _transcribe_media(config: AIModel, paths: list[str], db, recording_id: str, 
 
 
 def _summarize(config: AIModel, content: str, db=None, recording_id: str | None = None, screenshots: list[dict] | None = None) -> tuple[str, bool]:
+    images = screenshots or []
+    screenshot_section = (
+        "6. 会议演示与截图分析：概括幻灯片、文档、白板及标记中的关键信息，说明它们与讨论、结论或行动项的关系；"
+        "按演示主题归并连续截图，无法辨认的内容明确标注，不得臆测。\n"
+        if images else ""
+    )
     prompt = (
         "请根据以下会议资料生成准确、可执行的中文会议纪要，使用 Markdown，包含：\n"
         "1. 会议概览；2. 按发言人整理的关键观点、讨论与结论；3. 行动项（负责人、任务、时间，未提及则标注未明确）；"
         "4. 风险与待确认事项；5. 投票与签到结果（如有）。\n"
+        f"{screenshot_section}"
         "综合会议信息、参会人时间线、聊天与协作活动、带时间戳的语音转录，以及随附的共享画面/白板截图。"
         "截图只用于理解文档、幻灯片和标记内容，不得根据人脸推断身份。\n"
         "转录中的 S1、S2 等标签只是服务商的说话人聚类结果，不是实名或可靠声纹。只有自我介绍、明确称呼或聊天等文字证据能够确认时，才使用参会人真实姓名；"
@@ -336,12 +343,11 @@ def _summarize(config: AIModel, content: str, db=None, recording_id: str | None 
         "也不要编造资料中不存在的人名、决定、行动项或日期。\n\n"
         f"会议资料：\n{content[:60000]}"
     )
-    images = screenshots or []
     if images:
         message_content = [{"type": "text", "text": prompt}]
         for index, image in enumerate(images, 1):
             message_content.append({"type": "text", "text": f"截图 {index}：{image['author']} 于 {image['created_at']} 保存，文件 {image['name']}"})
-            message_content.append({"type": "image_url", "image_url": {"url": image["data_url"], "detail": "low"}})
+            message_content.append({"type": "image_url", "image_url": {"url": image["data_url"], "detail": "high"}})
     else:
         message_content = prompt
 
@@ -512,21 +518,23 @@ def process_recording_ai(recording_id: str, force: bool = False, automatic: bool
                     db.commit()
                     model = resolve_model(db, recording.tenant_id, "minutes")
                     screenshots = []
-                    if model.supports_vision and screenshot_messages:
+                    if screenshot_messages:
                         screenshots, warnings = _load_screenshots(screenshot_messages, directory)
                         metadata["warnings"].extend(warnings)
-                        metadata["screenshots_used"] = len(screenshots)
-                    elif screenshot_messages:
-                        metadata["warnings"].append("默认纪要模型未启用图像输入，已仅使用文字资料")
+                        if not model.supports_vision:
+                            metadata["warnings"].append("默认纪要模型未启用图像输入，截图已嵌入纪要，但正文仅使用文字资料")
+                    analysis_screenshots = screenshots if model.supports_vision else []
+                    metadata["screenshots_embedded"] = len(screenshots)
                     content = f"{context}\n\n语音转录（时间戳为录像内近似时间）：\n{recording.transcript or '无可用语音转录'}"
-                    summary, vision_used = _summarize(model, content, db, recording.id, screenshots)
+                    summary, vision_used = _summarize(model, content, db, recording.id, analysis_screenshots)
                     if not summary:
                         raise RuntimeError("模型未返回会议纪要内容")
                     recording.summary = summary
-                    recording.summary_html = markdown_to_html(summary)
+                    recording.summary_html = markdown_to_html(summary) + screenshot_gallery_html(screenshots)
                     metadata["vision_used"] = vision_used
-                    if screenshots and not vision_used:
-                        metadata["warnings"].append("图像分析调用未成功，已回退为纯文字纪要")
+                    metadata["screenshots_used"] = len(screenshots) if vision_used else 0
+                    if analysis_screenshots and not vision_used:
+                        metadata["warnings"].append("图像分析调用未成功，截图已嵌入纪要，正文回退为纯文字纪要")
             recording.ai_metadata = dict(metadata)
             recording.ai_status = "completed"
             recording.ai_stage = "completed"

@@ -169,6 +169,13 @@
   .ai-summary-content th,
   .ai-summary-content td { padding: 0.65rem 0.75rem; border: 1px solid var(--color-line); text-align: left; vertical-align: top; }
   .ai-summary-content th { background: var(--color-panel-2); font-weight: 650; }
+  .ai-summary-content .screenshot-gallery { margin-top: 2.25rem; }
+  .ai-summary-content .screenshot-gallery-note { color: var(--color-ink-dim); }
+  .ai-summary-content .screenshot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 32.5rem), 1fr)); gap: 1.25rem; margin-top: 1.125rem; }
+  .ai-summary-content figure { min-width: 0; margin: 0; }
+  .ai-summary-content figure img { display: block; width: 100%; max-height: 45rem; object-fit: contain; border: 1px solid var(--color-line); border-radius: 12px; background: var(--color-panel-2); }
+  .ai-summary-content figcaption { display: flex; flex-direction: column; gap: 0.125rem; padding: 0.625rem 0.125rem; color: var(--color-ink-dim); font-size: 0.8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+  .ai-summary-content figcaption strong { color: var(--color-ink); font-size: 0.875rem; }
 
   .text-link {
     color: var(--color-link);

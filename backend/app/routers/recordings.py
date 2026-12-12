@@ -202,7 +202,7 @@ async def download_recording_minutes(recording: Recording = Depends(recording_ad
         headers={
             "Content-Disposition": f'inline; filename="{code}-ai-minutes.html"',
             "Cache-Control": "no-store",
-            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+            "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
         },
     )
 
