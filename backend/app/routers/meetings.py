@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from .. import lk
 from ..ai_service import automatic_ai_recordings, schedule_meeting_ai
+from ..avatar_service import user_avatar_url
 from ..config import get_settings
 from ..db import SessionLocal, get_db
 from ..deps import (
@@ -464,6 +465,7 @@ async def join_meeting(
         db.query(ParticipantSession).filter(ParticipantSession.meeting_id == meeting.id, ParticipantSession.identity == previous_identity).update({"role": "participant"})
         meeting.host_identity = identity
         meeting.host_name = payload.display_name
+    join_user = db.get(User, auth.user_id) if auth and auth.user_id else None
     token = lk.issue_token(
         identity=identity,
         name=payload.display_name,
@@ -473,6 +475,7 @@ async def join_meeting(
         meeting_code=meeting.meeting_code,
         screen_share_enabled=meeting.screen_share_enabled,
         activity_identity=activity_identity,
+        avatar_url=user_avatar_url(join_user) if join_user else "",
     )
 
     start_automatic_recording = is_host and meeting.recording_enabled and not meeting.recording_auto_started

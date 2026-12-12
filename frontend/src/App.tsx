@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AuthProvider } from './components/AuthProvider';
 import { BrandProvider } from './components/BrandProvider';
 import { ConsoleLayout } from './components/ConsoleLayout';
+import { EmbeddedBrowserNotice } from './components/EmbeddedBrowserNotice';
 import { PageTitleProvider } from './components/PageTitle';
 import { RequireAuth } from './components/RequireAuth';
 import { ReminderCenter } from './components/ReminderCenter';
@@ -84,6 +85,7 @@ export default function App() {
         <div className="flex h-full min-h-0 flex-col bg-bg text-ink">
           <TopBar />
           <ReminderCenter />
+          <EmbeddedBrowserNotice />
           <Main />
         </div>
         </AuthProvider>

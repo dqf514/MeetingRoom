@@ -33,6 +33,7 @@ def issue_token(
     meeting_code: str,
     screen_share_enabled: bool = True,
     activity_identity: str | None = None,
+    avatar_url: str = "",
 ) -> str:
     """Sign a participant token. Tenant and role are embedded both as participant
     attributes and as custom JWT claims so the media plane can enforce isolation
@@ -40,7 +41,7 @@ def issue_token(
     settings = get_settings()
     token = lkapi.AccessToken(settings.livekit_api_key, settings.livekit_api_secret)
     token.with_identity(identity).with_name(name)
-    token.with_metadata(json.dumps({"tenant_id": tenant_id, "meeting_code": meeting_code, "role": role}, ensure_ascii=False))
+    token.with_metadata(json.dumps({"tenant_id": tenant_id, "meeting_code": meeting_code, "role": role, "avatar_url": avatar_url}, ensure_ascii=False))
     token.with_attributes({"tenant_id": tenant_id, "meeting_code": meeting_code, "role": role})
     sources = PUBLISH_SOURCES if screen_share_enabled else ["camera", "microphone"]
     token.with_grants(

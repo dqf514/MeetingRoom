@@ -8,6 +8,7 @@ import { ProfileDialog } from './ProfileDialog';
 import { useAuth } from './AuthProvider';
 import { BrandMark, useBrand } from './BrandProvider';
 import { useTheme } from './ThemeProvider';
+import { UserAvatar } from './UserAvatar';
 
 const NAV = [
   { to: '/console', label: '会议', end: true },
@@ -67,7 +68,7 @@ export function TopBar() {
             title={accountName}
             onClick={() => setMenuOpen((current) => !current)}
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-panel"><UserRound aria-hidden="true" className="h-4.5 w-4.5" /></span>
+            <UserAvatar name={accountName} src={user.avatar_url} className="h-8 w-8 border-0 bg-panel text-sm" />
             <span className="truncate text-sm font-medium text-ink">{accountName}</span>
           </button>
           {menuOpen ? (

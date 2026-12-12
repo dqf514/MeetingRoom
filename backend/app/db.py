@@ -37,6 +37,9 @@ def apply_schema_updates() -> None:
         "users": {
             "email": "VARCHAR(320) DEFAULT ''",
             "phone": "VARCHAR(32) DEFAULT ''",
+            "avatar_data": "TEXT DEFAULT ''",
+            "avatar_mime": "VARCHAR(64) DEFAULT ''",
+            "avatar_version": "INTEGER DEFAULT 0",
         },
         "meetings": {
             "description": "TEXT DEFAULT ''",

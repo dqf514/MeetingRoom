@@ -71,6 +71,12 @@ export function updateProfile(token: string, payload: { display_name: string; em
   return apiRequest<User>('/auth/profile', { method: 'PATCH', accessCode: token, body: payload });
 }
 
+export function updateAvatar(token: string, contentBase64: string | null): Promise<User> {
+  return apiRequest<User>('/auth/avatar', contentBase64 === null
+    ? { method: 'DELETE', accessCode: token }
+    : { method: 'PUT', accessCode: token, body: { content_base64: contentBase64 } });
+}
+
 export function listUsers(token: string): Promise<{ items: User[] }> {
   return apiRequest<{ items: User[] }>('/users', { accessCode: token });
 }

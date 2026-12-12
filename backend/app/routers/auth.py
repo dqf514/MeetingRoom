@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import re
 import secrets
 from datetime import timedelta
@@ -7,6 +8,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.orm import Session
 
 from ..audit import write_audit
+from ..avatar_service import decode_avatar, user_avatar_url
 from ..captcha import consume_captcha, issue_captcha
 from ..config import get_settings
 from ..contacts import normalize_contacts
@@ -15,7 +17,7 @@ from ..deps import Auth, default_tenant, session_token_hash, user_auth
 from ..errors import AppError
 from ..mailer import send_email
 from ..models import AuthSession, EmailLoginCode, User, utcnow
-from ..schemas import CaptchaOut, EmailCodeOut, EmailCodeRequest, EmailLoginRequest, LoginRequest, LoginResponse, PasswordChange, ProfileUpdate, UserOut
+from ..schemas import AvatarUpdate, CaptchaOut, EmailCodeOut, EmailCodeRequest, EmailLoginRequest, LoginRequest, LoginResponse, PasswordChange, ProfileUpdate, UserOut
 from ..settings_service import get_system_settings
 from ..security import client_ip, hash_secret, rate_limiter, verify_secret
 
@@ -35,6 +37,7 @@ def user_out(user: User) -> UserOut:
         display_name=user.display_name,
         email=user.email,
         phone=user.phone,
+        avatar_url=user_avatar_url(user),
         role=user.role,
         active=user.active,
         must_change_password=user.must_change_password,
@@ -163,6 +166,27 @@ async def email_login(payload: EmailLoginRequest, request: Request, db: Session 
 @router.get("/me", response_model=UserOut)
 async def me(auth: Auth = Depends(user_auth), db: Session = Depends(get_db)):
     return user_out(db.get(User, auth.user_id))
+
+
+@router.put("/avatar", response_model=UserOut)
+async def update_avatar(payload: AvatarUpdate, auth: Auth = Depends(user_auth), db: Session = Depends(get_db)):
+    content, mime_type = decode_avatar(payload.content_base64)
+    user = db.get(User, auth.user_id)
+    user.avatar_data = base64.b64encode(content).decode("ascii")
+    user.avatar_mime = mime_type
+    user.avatar_version += 1
+    db.commit()
+    return user_out(user)
+
+
+@router.delete("/avatar", response_model=UserOut)
+async def delete_avatar(auth: Auth = Depends(user_auth), db: Session = Depends(get_db)):
+    user = db.get(User, auth.user_id)
+    user.avatar_data = ""
+    user.avatar_mime = ""
+    user.avatar_version += 1
+    db.commit()
+    return user_out(user)
 
 
 @router.patch("/profile", response_model=UserOut)

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import httpx
+import jwt
 import pytest
 
 from app.ai_providers import max_audio_seconds
@@ -1995,6 +1996,37 @@ def test_user_can_edit_own_profile_but_not_roles(client, staff_headers):
     current = client.get("/api/v1/auth/me", headers=staff_headers)
     assert current.json()["display_name"] == "管理员新姓名"
     assert client.patch("/api/v1/auth/profile", headers=staff_headers, json={"display_name": "管理员", "email": "invalid", "phone": ""}).status_code == 422
+
+
+def test_user_avatar_upload_public_read_delete_and_meeting_metadata(client, staff_headers):
+    content = b"cropped-png-avatar"
+    payload = {"content_base64": "data:image/png;base64," + base64.b64encode(content).decode("ascii")}
+    assert client.put("/api/v1/auth/avatar", json=payload).status_code == 401
+    updated = client.put("/api/v1/auth/avatar", headers=staff_headers, json=payload)
+    assert updated.status_code == 200, updated.text
+    avatar_url = updated.json()["avatar_url"]
+    assert f"/api/v1/users/{updated.json()['id']}/avatar?v=1" in avatar_url
+    public = client.get(avatar_url)
+    assert public.status_code == 200
+    assert public.content == content
+    assert public.headers["content-type"].startswith("image/png")
+
+    meeting = create_meeting_for(client, staff_headers)
+    joined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        headers=staff_headers,
+        json={"password": meeting["password"], "display_name": "系统管理员"},
+    )
+    assert joined.status_code == 200, joined.text
+    claims = jwt.decode(joined.json()["token"], options={"verify_signature": False})
+    assert json.loads(claims["metadata"])["avatar_url"] == avatar_url
+
+    removed = client.delete("/api/v1/auth/avatar", headers=staff_headers)
+    assert removed.status_code == 200
+    assert removed.json()["avatar_url"] == ""
+    assert client.get(avatar_url).status_code == 404
+    invalid = client.put("/api/v1/auth/avatar", headers=staff_headers, json={"content_base64": "data:image/svg+xml;base64,PHN2Zz4="})
+    assert invalid.status_code == 422
 
 
 def test_branding_name_logo_upload_and_public_read(client, staff_headers):

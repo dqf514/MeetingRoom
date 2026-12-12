@@ -38,6 +38,7 @@ import { useAuth } from '../components/AuthProvider';
 import { useBrand } from '../components/BrandProvider';
 import { useI18n } from '../i18n/I18nProvider';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
+import { UserAvatar } from '../components/UserAvatar';
 import { describeError } from '../lib/errors';
 import { closeDesktopAnnotations, getMeetingWebOrigin, isDesktop, openDesktopAnnotations } from '../lib/desktop';
 import { formatDuration } from '../lib/format';
@@ -90,13 +91,23 @@ function parseRole(metadata: string | undefined): string {
   }
 }
 
+function parseAvatarUrl(metadata: string | undefined): string {
+  if (!metadata) return '';
+  try {
+    const parsed = JSON.parse(metadata) as { avatar_url?: string };
+    return parsed.avatar_url ?? '';
+  } catch {
+    return '';
+  }
+}
+
 /* ------------------------------------------------------------------ stage */
 
 function AudioParticipantCard({ participant, compact = false }: { participant: LiveKitParticipant; compact?: boolean }) {
   const name = participant.name || participant.identity;
   return (
     <div aria-label={`${name}，纯语音参会`} className={`flex min-h-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-line/90 bg-panel text-center shadow-sm ${compact ? 'aspect-video w-36 shrink-0 p-2 md:w-full' : 'min-h-40 p-4'}`}>
-      <span className={`flex items-center justify-center rounded-full border border-confirm/20 bg-confirm/10 font-bold text-link ${compact ? 'h-8 w-8 shrink-0 text-sm' : 'h-20 w-20 text-2xl'}`}>{name.trim().slice(0, 1).toUpperCase() || '?'}</span>
+      <UserAvatar name={name} src={parseAvatarUrl(participant.metadata)} className={compact ? 'h-8 w-8 text-sm' : 'h-20 w-20 text-2xl'} />
       <span className={`mt-3 max-w-full truncate font-semibold text-ink ${compact ? 'mt-2 text-xs' : 'text-base'}`} title={name}>{name}</span>
       <span className={`mt-1 inline-flex items-center gap-1 text-ink-faint ${compact ? 'text-[11px]' : 'text-xs'}`}>
         {participant.isMicrophoneEnabled ? <Mic aria-hidden="true" className="h-3.5 w-3.5 text-success" /> : <MicOff aria-hidden="true" className="h-3.5 w-3.5 text-danger-soft" />}
@@ -314,6 +325,7 @@ function ParticipantsPanel({ onClose, code, hostToken, isHost }: { onClose: () =
           const role = parseRole(participant.metadata);
           return (
             <div key={participant.identity} className="flex min-h-14 flex-wrap items-center gap-2 border-b border-line/60 px-4 py-3 text-sm">
+              <UserAvatar name={participant.name || participant.identity} src={parseAvatarUrl(participant.metadata)} className="h-8 w-8 text-xs" />
               <span className="min-w-0 flex-1 truncate text-ink" title={participant.name || participant.identity}>{participant.name || participant.identity}</span>
               {role === 'host' ? <Badge tone="info">主持</Badge> : null}
               {participant.isScreenShareEnabled ? <Badge tone="ok">共享</Badge> : null}

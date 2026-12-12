@@ -566,6 +566,7 @@ class UserOut(BaseModel):
     display_name: str
     email: str
     phone: str
+    avatar_url: str = ""
     role: UserRole
     active: bool
     must_change_password: bool
@@ -615,6 +616,10 @@ class ProfileUpdate(BaseModel):
     display_name: str = Field(min_length=1, max_length=100)
     email: str = Field(default="", max_length=320)
     phone: str = Field(default="", max_length=32)
+
+
+class AvatarUpdate(BaseModel):
+    content_base64: str = Field(min_length=16, max_length=1_500_000)
 
 
 class UserCreate(BaseModel):

@@ -7,6 +7,7 @@ export type User = {
   display_name: string;
   email: string;
   phone: string;
+  avatar_url: string;
   role: UserRole;
   active: boolean;
   must_change_password: boolean;

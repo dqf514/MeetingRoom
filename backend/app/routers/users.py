@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends
+import base64
+
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy.orm import Session
 
 from ..contacts import normalize_contacts
@@ -47,6 +49,14 @@ async def create_user(payload: UserCreate, auth: Auth = Depends(admin_auth), db:
     db.add(user)
     db.commit()
     return user_out(user)
+
+
+@router.get("/{user_id}/avatar")
+async def get_user_avatar(user_id: str, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.id == user_id, User.active.is_(True)).one_or_none()
+    if user is None or not user.avatar_data:
+        raise AppError("avatar_not_found", "头像不存在", 404)
+    return Response(content=base64.b64decode(user.avatar_data), media_type=user.avatar_mime, headers={"Cache-Control": "public, max-age=3600"})
 
 
 @router.patch("/{user_id}", response_model=UserOut)
