@@ -44,6 +44,8 @@ class MeetingOut(BaseModel):
     desktop_reminder: bool
     join_url: str
     can_view_details: bool = True
+    ai_summary_status: Literal["none", "queued", "processing", "completed", "failed"] = "none"
+    ai_minutes_recording_id: str | None = None
 
 
 class MeetingCreatedOut(MeetingOut):
@@ -249,6 +251,21 @@ class RecordingOut(BaseModel):
     download_url: str | None = None
 
 
+class RecordingMinutesOut(BaseModel):
+    id: str
+    meeting_code: str
+    meeting_title: str
+    ai_status: str
+    ai_stage: str
+    ai_error: str | None
+    summary_html: str | None
+    transcript: str | None
+    started_at: UtcDatetime
+    ended_at: OptionalUtcDatetime
+    duration_sec: int | None
+    participant_count: int = 0
+
+
 class RecordingCreate(BaseModel):
     layout: str | None = Field(default=None, max_length=32)
 
@@ -281,6 +298,8 @@ class SystemSettingOut(MediaPolicyOut):
     ai_enabled: bool
     transcription_enabled: bool
     summary_enabled: bool
+    auto_transcription_enabled: bool
+    auto_summary_enabled: bool
     smtp_host: str
     smtp_port: int
     smtp_security: Literal["SSL", "STARTTLS", "None"]
@@ -302,6 +321,8 @@ class SystemSettingUpdate(MediaPolicyOut):
     ai_enabled: bool = False
     transcription_enabled: bool = True
     summary_enabled: bool = True
+    auto_transcription_enabled: bool = True
+    auto_summary_enabled: bool = True
     smtp_host: str = Field(default="smtp.exmail.qq.com", min_length=1, max_length=255)
     smtp_port: int = Field(default=465, ge=1, le=65535)
     smtp_security: Literal["SSL", "STARTTLS", "None"] = "SSL"

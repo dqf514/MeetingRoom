@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 import secrets
 
 from .. import lk
-from ..ai_service import schedule_recording_ai
+from ..ai_service import schedule_meeting_ai
 from ..db import get_db
 from ..deps import Auth, admin_auth
 from ..errors import AppError
@@ -167,8 +167,8 @@ def _handle_livekit_event(db: Session, event) -> None:
                 },
             )
     db.commit()
-    if name == "egress_ended" and recording.status == "completed":
-        schedule_recording_ai(recording.id)
+    if name == "egress_ended" and recording.status == "completed" and meeting.status == "ended":
+        schedule_meeting_ai(meeting.id)
 
 
 @router.post("/livekit", include_in_schema=False)

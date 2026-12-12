@@ -17,12 +17,14 @@ from . import storage
 from .ai_providers import max_audio_seconds, provider_adapter, supports_transcription, transcription_options
 from .db import SessionLocal
 from .errors import AppError
+from .minutes_service import markdown_to_html
 from .models import AIModel, AIUsage, ChatMessage, Meeting, MeetingActivity, ParticipantSession, Recording, SystemSetting
 from .security import decrypt
 from .settings_service import get_system_settings
 
 logger = logging.getLogger("meetingroom")
 AI_TASKS: set[asyncio.Task] = set()
+MEETING_AI_TASKS: dict[str, asyncio.Task] = {}
 
 
 def _api_key(config: SystemSetting | AIModel) -> str:
@@ -452,13 +454,18 @@ def _meeting_context(db, recording: Recording) -> tuple[str, int]:
     return "\n".join(lines)[:16000], len(participant_identities)
 
 
-def process_recording_ai(recording_id: str, force: bool = False) -> None:
+def process_recording_ai(recording_id: str, force: bool = False, automatic: bool = False) -> None:
     with SessionLocal() as db:
         recording = db.get(Recording, recording_id)
         if recording is None or recording.status != "completed":
             return
+        meeting = db.get(Meeting, recording.meeting_id)
+        if automatic and (meeting is None or meeting.status != "ended" or not meeting.recording_enabled):
+            return
         settings = get_system_settings(db, recording.tenant_id)
-        if not settings.ai_enabled or (not settings.transcription_enabled and not settings.summary_enabled):
+        transcribe = settings.transcription_enabled and (settings.auto_transcription_enabled if automatic else True)
+        summarize = settings.summary_enabled and (settings.auto_summary_enabled if automatic else True)
+        if not settings.ai_enabled or (not transcribe and not summarize):
             return
         recording.ai_status = "processing"
         recording.ai_stage = "queued"
@@ -467,16 +474,18 @@ def process_recording_ai(recording_id: str, force: bool = False) -> None:
             recording.transcript = None
             recording.transcript_segments = []
             recording.summary = None
-        recording.ai_metadata = {}
+            recording.summary_html = None
+        metadata = {"warnings": [], "automatic": automatic, "transcription": transcribe, "summary": summarize}
+        recording.ai_metadata = dict(metadata)
         db.commit()
-        metadata = {"warnings": []}
         try:
             context, participant_count = _meeting_context(db, recording)
-            screenshot_messages = _meeting_screenshots(db, recording) if settings.summary_enabled else []
+            screenshot_messages = _meeting_screenshots(db, recording) if summarize else []
             metadata.update({"participant_count": participant_count, "screenshot_count": len(screenshot_messages), "screenshots_used": 0, "vision_used": False})
+            recording.ai_metadata = dict(metadata)
             with tempfile.TemporaryDirectory(prefix="meetingroom-ai-") as temporary_directory:
                 directory = Path(temporary_directory)
-                if settings.transcription_enabled and (force or not recording.transcript):
+                if transcribe and (force or not recording.transcript):
                     model = resolve_model(db, recording.tenant_id, "transcription")
                     chunk_seconds = max_audio_seconds(model)
                     recording.ai_stage = "extracting"
@@ -497,7 +506,7 @@ def process_recording_ai(recording_id: str, force: bool = False) -> None:
                     metadata["audio_format"] = "cached"
                     metadata["audio_chunks"] = 0
 
-                if settings.summary_enabled:
+                if summarize:
                     recording.ai_stage = "analyzing"
                     recording.ai_metadata = dict(metadata)
                     db.commit()
@@ -514,6 +523,7 @@ def process_recording_ai(recording_id: str, force: bool = False) -> None:
                     if not summary:
                         raise RuntimeError("模型未返回会议纪要内容")
                     recording.summary = summary
+                    recording.summary_html = markdown_to_html(summary)
                     metadata["vision_used"] = vision_used
                     if screenshots and not vision_used:
                         metadata["warnings"].append("图像分析调用未成功，已回退为纯文字纪要")
@@ -530,9 +540,70 @@ def process_recording_ai(recording_id: str, force: bool = False) -> None:
             logger.warning("AI 会议内容处理失败: %s, %s", recording_id, exc)
 
 
-def schedule_recording_ai(recording_id: str, force: bool = False) -> None:
+def automatic_ai_recordings(db, meeting: Meeting) -> list[Recording]:
+    if meeting.status != "ended" or not meeting.recording_enabled:
+        return []
+    settings = get_system_settings(db, meeting.tenant_id)
+    if not settings.ai_enabled:
+        return []
+    transcribe = settings.transcription_enabled and settings.auto_transcription_enabled
+    summarize = settings.summary_enabled and settings.auto_summary_enabled
+    if not transcribe and not summarize:
+        return []
+    recordings = db.query(Recording).filter(Recording.meeting_id == meeting.id, Recording.status == "completed").order_by(Recording.started_at.asc()).all()
+    return [
+        recording for recording in recordings
+        if recording.ai_status != "processing" and ((transcribe and not recording.transcript) or (summarize and not recording.summary))
+    ]
+
+
+def process_meeting_ai(meeting_id: str) -> None:
+    attempted: set[str] = set()
+    while True:
+        with SessionLocal() as db:
+            meeting = db.get(Meeting, meeting_id)
+            if meeting is None:
+                return
+            recording_ids = [recording.id for recording in automatic_ai_recordings(db, meeting) if recording.id not in attempted]
+        if not recording_ids:
+            return
+        attempted.update(recording_ids)
+        for recording_id in recording_ids:
+            process_recording_ai(recording_id, automatic=True)
+
+
+def schedule_meeting_ai(meeting_id: str) -> None:
+    current = MEETING_AI_TASKS.get(meeting_id)
+    if current is not None and not current.done():
+        return
+    with SessionLocal() as db:
+        meeting = db.get(Meeting, meeting_id)
+        if meeting is None or not automatic_ai_recordings(db, meeting):
+            return
+
     async def run() -> None:
-        await asyncio.to_thread(process_recording_ai, recording_id, force)
+        await asyncio.to_thread(process_meeting_ai, meeting_id)
+
+    task = asyncio.create_task(run())
+    MEETING_AI_TASKS[meeting_id] = task
+
+    def finish(completed: asyncio.Task) -> None:
+        if MEETING_AI_TASKS.get(meeting_id) is completed:
+            MEETING_AI_TASKS.pop(meeting_id, None)
+
+    task.add_done_callback(finish)
+
+
+def schedule_pending_automatic_ai() -> None:
+    with SessionLocal() as db:
+        meeting_ids = [row[0] for row in db.query(Meeting.id).filter(Meeting.status == "ended", Meeting.recording_enabled.is_(True)).all()]
+    for meeting_id in meeting_ids:
+        schedule_meeting_ai(meeting_id)
+
+
+def schedule_recording_ai(recording_id: str, force: bool = False, automatic: bool = False) -> None:
+    async def run() -> None:
+        await asyncio.to_thread(process_recording_ai, recording_id, force, automatic)
 
     task = asyncio.create_task(run())
     AI_TASKS.add(task)

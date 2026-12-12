@@ -8,6 +8,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import storage
+from .ai_service import schedule_pending_automatic_ai
 from .audit import audit_requests
 from .config import ROOT_DIR, get_settings
 from .db import Base, SessionLocal, apply_schema_updates, engine
@@ -39,6 +40,7 @@ async def lifespan(_app: FastAPI):
     cleanup_worker = asyncio.create_task(recording_cleanup_worker())
     meeting_reminder_worker = asyncio.create_task(reminder_worker())
     empty_meeting_worker = asyncio.create_task(empty_meeting_cleanup_worker())
+    schedule_pending_automatic_ai()
     try:
         yield
     finally:

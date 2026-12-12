@@ -63,6 +63,8 @@ export function SystemMediaSettings() {
         ai_enabled: settings.ai_enabled,
         transcription_enabled: settings.transcription_enabled,
         summary_enabled: settings.summary_enabled,
+        auto_transcription_enabled: settings.auto_transcription_enabled,
+        auto_summary_enabled: settings.auto_summary_enabled,
       };
       const updated = await updateSystemSettings(token, payload);
       setSettings(updated);

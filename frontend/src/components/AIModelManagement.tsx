@@ -43,6 +43,8 @@ function settingsPayload(settings: SystemSettings) {
     ai_enabled: settings.ai_enabled,
     transcription_enabled: settings.transcription_enabled,
     summary_enabled: settings.summary_enabled,
+    auto_transcription_enabled: settings.auto_transcription_enabled,
+    auto_summary_enabled: settings.auto_summary_enabled,
   };
 }
 
@@ -268,12 +270,21 @@ export function AIModelManagement({ token }: { token: string }) {
       {message ? <p role="status" className="flex items-start gap-2 rounded-xl border border-go/30 bg-go/10 p-3 text-sm text-success"><CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />{message}</p> : null}
 
       {view === 'models' ? <>
-        <Panel title="AI 会议纪要" description="录制完成后异步处理；会议与录制不依赖 AI 服务可用性" actions={<Button variant="confirm" size="sm" busy={busy} icon={<Save aria-hidden="true" className="h-4 w-4" />} onClick={() => void saveFeatures()}>保存功能设置</Button>}>
-          {settings ? <div className="grid gap-3 md:grid-cols-3">{([
-            ['ai_enabled', '启用 AI 处理', '允许系统调用已配置的默认模型'],
-            ['transcription_enabled', '语音转录', '从完成录制生成会议文字记录'],
-            ['summary_enabled', '智能会议纪要', '整合会议资料、协作活动与转录'],
-          ] as const).map(([key, label, detail]) => <label key={key} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${settings[key] ? 'border-confirm/30 bg-confirm/5' : 'border-line bg-panel-2/35'}`}><input type="checkbox" className="mt-1 h-4 w-4 accent-confirm" checked={settings[key]} onChange={(event) => setSettings((current) => current ? { ...current, [key]: event.target.checked } : current)} /><span><span className="text-sm font-semibold text-ink">{label}</span><span className="mt-1 block text-xs leading-5 text-ink-dim">{detail}</span></span></label>)}</div> : <p className="text-sm text-ink-dim">正在加载功能设置…</p>}
+        <Panel title="AI 会议纪要" description="自动任务仅处理已结束且录制文件就绪的会议；未开启或没有录制不会创建任务" actions={<Button variant="confirm" size="sm" busy={busy} icon={<Save aria-hidden="true" className="h-4 w-4" />} onClick={() => void saveFeatures()}>保存功能设置</Button>}>
+          {settings ? <>
+            <div className="grid gap-3 md:grid-cols-3">{([
+              ['ai_enabled', '启用 AI 处理', '允许系统调用已配置的默认模型'],
+              ['transcription_enabled', '语音转录', '从完成录制生成会议文字记录'],
+              ['summary_enabled', '智能会议纪要', '整合会议资料、协作活动与转录'],
+            ] as const).map(([key, label, detail]) => <label key={key} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${settings[key] ? 'border-confirm/30 bg-confirm/5' : 'border-line bg-panel-2/35'}`}><input type="checkbox" className="mt-1 h-4 w-4 accent-confirm" checked={settings[key]} onChange={(event) => { const checked = event.target.checked; setSettings((current) => current ? { ...current, [key]: checked, ...(key === 'transcription_enabled' && !checked ? { auto_transcription_enabled: false } : {}), ...(key === 'summary_enabled' && !checked ? { auto_summary_enabled: false } : {}) } : current); }} /><span><span className="text-sm font-semibold text-ink">{label}</span><span className="mt-1 block text-xs leading-5 text-ink-dim">{detail}</span></span></label>)}</div>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">{([
+              ['auto_transcription_enabled', '会后自动转录', '会议结束后，待录制文件就绪即自动生成文字记录', 'transcription_enabled'],
+              ['auto_summary_enabled', '会后自动生成 AI 总结', '自动整合转录、截图和会议活动，生成可查看及下载的 HTML 纪要', 'summary_enabled'],
+            ] as const).map(([key, label, detail, parent]) => {
+              const disabled = !settings.ai_enabled || !settings[parent];
+              return <label key={key} className={`flex items-start gap-3 rounded-xl border p-4 transition-colors ${disabled ? 'cursor-not-allowed opacity-55' : 'cursor-pointer'} ${settings[key] && !disabled ? 'border-confirm/30 bg-confirm/5' : 'border-line bg-panel-2/35'}`}><input type="checkbox" className="mt-1 h-4 w-4 accent-confirm" checked={settings[key]} disabled={disabled} onChange={(event) => setSettings((current) => current ? { ...current, [key]: event.target.checked } : current)} /><span><span className="text-sm font-semibold text-ink">{label}</span><span className="mt-1 block text-xs leading-5 text-ink-dim">{detail}</span></span></label>;
+            })}</div>
+          </> : <p className="text-sm text-ink-dim">正在加载功能设置…</p>}
         </Panel>
         <Panel title="模型配置" description="每种用途使用一个默认模型；密钥加密保存在服务端，不会返回浏览器" actions={<Button variant="confirm" size="sm" icon={<Plus aria-hidden="true" className="h-4 w-4" />} onClick={() => openEditor('new')}>添加模型</Button>} bodyClassName="p-0">
           {!models.length ? <EmptyHint>尚未配置模型，请先添加会议纪要或语音转录模型</EmptyHint> : <div className="divide-y divide-line">{models.map((model) => <article key={model.id} className="flex flex-col gap-4 p-4 lg:flex-row lg:items-center">

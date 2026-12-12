@@ -194,6 +194,7 @@ class Recording(Base):
     transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
     transcript_segments: Mapped[list[dict]] = mapped_column(JSON, default=list)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary_html: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_status: Mapped[str] = mapped_column(String(16), default="idle")
     ai_stage: Mapped[str] = mapped_column(String(24), default="idle")
     ai_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -264,6 +265,8 @@ class SystemSetting(Base):
     ai_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     transcription_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     summary_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    auto_transcription_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    auto_summary_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class AIModel(Base):

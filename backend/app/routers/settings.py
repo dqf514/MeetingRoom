@@ -100,6 +100,8 @@ def settings_out(settings: SystemSetting) -> SystemSettingOut:
         ai_enabled=settings.ai_enabled,
         transcription_enabled=settings.transcription_enabled,
         summary_enabled=settings.summary_enabled,
+        auto_transcription_enabled=settings.auto_transcription_enabled,
+        auto_summary_enabled=settings.auto_summary_enabled,
     )
 
 
@@ -156,6 +158,8 @@ async def update_settings(payload: SystemSettingUpdate, auth: Auth = Depends(adm
     settings.ai_enabled = payload.ai_enabled
     settings.transcription_enabled = payload.transcription_enabled
     settings.summary_enabled = payload.summary_enabled
+    settings.auto_transcription_enabled = payload.auto_transcription_enabled and payload.transcription_enabled
+    settings.auto_summary_enabled = payload.auto_summary_enabled and payload.summary_enabled
     if payload.api_key:
         settings.ai_api_key_enc = encrypt(payload.api_key)
     if settings.ai_enabled and not settings.ai_api_key_enc:

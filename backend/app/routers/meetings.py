@@ -13,6 +13,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from .. import lk
+from ..ai_service import automatic_ai_recordings, schedule_meeting_ai
 from ..config import get_settings
 from ..db import SessionLocal, get_db
 from ..deps import (
@@ -58,8 +59,29 @@ router = APIRouter(prefix="/meetings", tags=["meetings"])
 logger = logging.getLogger("meetingroom")
 
 
-def meeting_out(meeting: Meeting, db: Session | None = None, detail_access: bool = True) -> MeetingOut:
+def _ai_summary_state(db: Session, meeting: Meeting) -> tuple[str, str | None]:
+    recordings = db.query(Recording).filter(Recording.meeting_id == meeting.id, Recording.status != "deleted").order_by(Recording.started_at.desc()).all()
+    with_summary = next((recording for recording in recordings if recording.summary), None)
+    if with_summary:
+        return "completed", with_summary.id
+    processing = next((recording for recording in recordings if recording.ai_status == "processing" and (recording.ai_metadata or {}).get("summary", True)), None)
+    if processing:
+        return "processing", processing.id
+    failed = next((recording for recording in recordings if recording.ai_status == "failed" and (recording.ai_metadata or {}).get("summary", True)), None)
+    if failed:
+        return "failed", failed.id
+    pending = automatic_ai_recordings(db, meeting)
+    if pending:
+        return "queued", pending[0].id
+    return "none", None
+
+
+def meeting_out(meeting: Meeting, db: Session | None = None, detail_access: bool = True, include_ai: bool = False) -> MeetingOut:
     recording_active = False
+    ai_summary_status = "none"
+    ai_minutes_recording_id = None
+    if include_ai and detail_access and db is not None:
+        ai_summary_status, ai_minutes_recording_id = _ai_summary_state(db, meeting)
     if db is not None:
         recording_active = (
             db.query(Recording.id)
@@ -97,6 +119,8 @@ def meeting_out(meeting: Meeting, db: Session | None = None, detail_access: bool
         desktop_reminder=meeting.desktop_reminder,
         join_url=f"{get_settings().web_base_url.rstrip('/')}/m/{meeting.meeting_code}",
         can_view_details=detail_access,
+        ai_summary_status=ai_summary_status,
+        ai_minutes_recording_id=ai_minutes_recording_id,
     )
 
 
@@ -344,7 +368,7 @@ async def list_meetings(
     items = query.order_by(*ordering).offset(offset).limit(limit + 1).all()
     window = items[:limit]
     next_cursor = encode_cursor(offset + limit) if len(items) > limit else None
-    return MeetingListOut(items=[meeting_out(item, db, user_can_view_meeting_details(db, item, auth.user_id) if auth.user_id else True) for item in window], next_cursor=next_cursor)
+    return MeetingListOut(items=[meeting_out(item, db, user_can_view_meeting_details(db, item, auth.user_id) if auth.user_id else True, include_ai=True) for item in window], next_cursor=next_cursor)
 
 
 @router.get("/{code}", response_model=MeetingOut)
@@ -730,3 +754,4 @@ def _close_meeting(db: Session, meeting: Meeting) -> None:
         session.left_at = now
     emit(db, meeting.tenant_id, "meeting.ended", _meeting_event_data(meeting))
     db.commit()
+    schedule_meeting_ai(meeting.id)

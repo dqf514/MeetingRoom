@@ -12,6 +12,7 @@ import { TopBar } from './components/TopBar';
 import { Loading } from './components/ui';
 import HomePage from './pages/HomePage';
 
+const AISummaryPage = lazy(() => import('./pages/AISummaryPage'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const GuidePage = lazy(() => import('./pages/GuidePage'));
 const JoinPage = lazy(() => import('./pages/JoinPage'));
@@ -56,6 +57,7 @@ function Main() {
           <Route element={<RequireAuth><ConsoleLayout /></RequireAuth>}>
             <Route path="/console" element={<DashboardPage />} />
             <Route path="/console/history" element={<MeetingHistoryPage />} />
+            <Route path="/recordings/:id/minutes" element={<AISummaryPage />} />
             <Route path="/recordings/:id" element={<RecordingDetailPage />} />
             <Route path="/recordings" element={<RecordingsPage />} />
             <Route path="/minutes" element={<MinutesPage />} />

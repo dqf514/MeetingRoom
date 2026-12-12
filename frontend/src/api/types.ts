@@ -46,6 +46,8 @@ export type Meeting = {
   desktop_reminder: boolean;
   join_url: string; // absolute URL of the web meeting page
   can_view_details: boolean;
+  ai_summary_status: 'none' | 'queued' | 'processing' | 'completed' | 'failed';
+  ai_minutes_recording_id: string | null;
 };
 
 export type MeetingCreated = Meeting & { password: string; host_token: string; invited_count: number };
@@ -84,7 +86,7 @@ export type Recording = {
   error: string | null;
   deleted_at: string | null;
   transcript: string | null;
-  transcript_segments: { start: number; end: number; text: string }[];
+  transcript_segments: { start: number; end: number; text: string; speaker?: string }[];
   summary: string | null;
   ai_status: 'idle' | 'processing' | 'completed' | 'failed';
   ai_stage: 'idle' | 'queued' | 'extracting' | 'transcribing' | 'analyzing' | 'completed' | 'failed';
@@ -99,6 +101,21 @@ export type Recording = {
   };
   ai_error: string | null;
   download_url: string | null; // presigned, present on detail endpoint only
+};
+
+export type RecordingMinutes = {
+  id: string;
+  meeting_code: string;
+  meeting_title: string;
+  ai_status: Recording['ai_status'];
+  ai_stage: Recording['ai_stage'];
+  ai_error: string | null;
+  summary_html: string | null;
+  transcript: string | null;
+  started_at: string;
+  ended_at: string | null;
+  duration_sec: number | null;
+  participant_count: number;
 };
 
 export type HealthCheck = { name: string; ok: boolean; detail: string; latency_ms?: number };
@@ -300,6 +317,8 @@ export type SystemSettings = MediaPolicy & {
   ai_enabled: boolean;
   transcription_enabled: boolean;
   summary_enabled: boolean;
+  auto_transcription_enabled: boolean;
+  auto_summary_enabled: boolean;
   smtp_host: string;
   smtp_port: number;
   smtp_security: 'SSL' | 'STARTTLS' | 'None';

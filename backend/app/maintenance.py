@@ -3,6 +3,7 @@ import logging
 from datetime import timedelta
 
 from . import lk, storage
+from .ai_service import schedule_meeting_ai
 from .db import SessionLocal
 from .events import emit
 from .models import Meeting, ParticipantSession, Recording, utcnow
@@ -77,6 +78,7 @@ async def close_empty_meetings() -> int:
                 "reason": "empty_timeout",
             })
             db.commit()
+            schedule_meeting_ai(meeting.id)
             closed += 1
     return closed
 

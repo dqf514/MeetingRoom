@@ -38,6 +38,7 @@ const CODE_MESSAGES: Record<string, string> = {
   ai_provider_no_stt: '该服务商未启用语音转录，请配置支持转录的模型、端点和转录模型标识',
   ai_stt_model_required: '请填写语音转录模型标识',
   ai_audio_too_large: '音频分片超过服务商大小上限，请缩短分片时长后重试',
+  minutes_not_ready: 'AI 纪要尚未生成完成',
 };
 
 /** Human readable (简体中文) description for any thrown error. */

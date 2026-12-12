@@ -18,9 +18,10 @@ from ..deps import (
 )
 from ..errors import AppError
 from ..events import emit
+from ..minutes_service import markdown_to_html, summary_document
 from ..models import Meeting, MeetingInvitation, ParticipantSession, Recording, Tenant, new_id, utcnow
 from ..pagination import decode_cursor, encode_cursor
-from ..schemas import RecordingCreate, RecordingListOut, RecordingOut
+from ..schemas import RecordingCreate, RecordingListOut, RecordingMinutesOut, RecordingOut
 from ..settings_service import get_system_settings
 
 router = APIRouter(tags=["recordings"])
@@ -164,6 +165,46 @@ async def get_recording(recording: Recording = Depends(recording_admin), db: Ses
             recording.object_key, get_settings().download_url_ttl_seconds
         )
     return recording_out(recording, meeting.meeting_code if meeting else "", download_url)
+
+
+@router.get("/recordings/{recording_id}/minutes", response_model=RecordingMinutesOut)
+async def get_recording_minutes(recording: Recording = Depends(recording_admin), db: Session = Depends(get_db)):
+    meeting = db.get(Meeting, recording.meeting_id)
+    summary_html = recording.summary_html or (markdown_to_html(recording.summary) if recording.summary else None)
+    return RecordingMinutesOut(
+        id=recording.id,
+        meeting_code=meeting.meeting_code if meeting else "",
+        meeting_title=meeting.title if meeting else "会议纪要",
+        ai_status=recording.ai_status,
+        ai_stage=recording.ai_stage,
+        ai_error=recording.ai_error,
+        summary_html=summary_html,
+        transcript=recording.transcript,
+        started_at=recording.started_at,
+        ended_at=recording.ended_at,
+        duration_sec=recording.duration_sec,
+        participant_count=int((recording.ai_metadata or {}).get("participant_count") or 0),
+    )
+
+
+@router.get("/recordings/{recording_id}/minutes/html")
+async def download_recording_minutes(recording: Recording = Depends(recording_admin), db: Session = Depends(get_db)):
+    if not recording.summary:
+        raise AppError("minutes_not_ready", "AI 纪要尚未生成完成", 409)
+    meeting = db.get(Meeting, recording.meeting_id)
+    title = meeting.title if meeting else "会议纪要"
+    code = meeting.meeting_code if meeting else "meeting"
+    summary_html = recording.summary_html or markdown_to_html(recording.summary)
+    document = summary_document(title, code, summary_html, recording.transcript)
+    return Response(
+        content=document,
+        media_type="text/html; charset=utf-8",
+        headers={
+            "Content-Disposition": f'inline; filename="{code}-ai-minutes.html"',
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+        },
+    )
 
 
 @router.post("/recordings/{recording_id}/stop", response_model=RecordingOut)

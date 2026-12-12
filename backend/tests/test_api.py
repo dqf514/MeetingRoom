@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from app.ai_providers import max_audio_seconds
-from app.ai_service import _extract_audio, _meeting_context, _meeting_screenshots, _summarize, _transcribe, discover_models, process_recording_ai, test_model_connection as check_model_connection
+from app.ai_service import _extract_audio, _meeting_context, _meeting_screenshots, _summarize, _transcribe, discover_models, process_meeting_ai, process_recording_ai, test_model_connection as check_model_connection
 from app.db import SessionLocal
 from app.maintenance import close_empty_meetings, purge_deleted_recordings
 from app.models import AIModel, AIUsage, AuditLog, ChatMessage, Meeting, MeetingReminder, ParticipantSession, Recording, SystemSetting, utcnow
@@ -785,6 +785,8 @@ def test_system_settings_and_ai_test(client, staff_headers, monkeypatch):
     default = client.get("/api/v1/settings", headers=staff_headers)
     assert default.status_code == 200
     assert default.json()["ai_enabled"] is False
+    assert default.json()["auto_transcription_enabled"] is True
+    assert default.json()["auto_summary_enabled"] is True
     assert default.json()["camera_framerate"] == 24
     public_media = client.get("/api/v1/settings/media")
     assert public_media.status_code == 200
@@ -818,6 +820,8 @@ def test_system_settings_and_ai_test(client, staff_headers, monkeypatch):
         "ai_enabled": True,
         "transcription_enabled": True,
         "summary_enabled": True,
+        "auto_transcription_enabled": False,
+        "auto_summary_enabled": False,
         "camera_width": 1920,
         "camera_height": 1080,
         "camera_framerate": 30,
@@ -836,6 +840,8 @@ def test_system_settings_and_ai_test(client, staff_headers, monkeypatch):
     updated = client.put("/api/v1/settings", headers=staff_headers, json=payload)
     assert updated.status_code == 200, updated.text
     assert updated.json()["api_key_configured"] is True
+    assert updated.json()["auto_transcription_enabled"] is False
+    assert updated.json()["auto_summary_enabled"] is False
     assert "api_key" not in updated.json()
     assert updated.json()["camera_width"] == 1920
     assert updated.json()["allowed_email_domains"] == ["hmvic.cn"]
@@ -855,6 +861,172 @@ def test_system_settings_and_ai_test(client, staff_headers, monkeypatch):
     emailed = client.post("/api/v1/settings/test-email", headers=staff_headers, json={"recipient": "person@example.com"})
     assert emailed.status_code == 200, emailed.text
     assert sent == [("person@example.com", "MeetingRoom SMTP 测试邮件")]
+
+
+def completed_recording_fixture(client, staff_headers, title="自动纪要会议", status="ended"):
+    meeting = create_meeting_for(client, staff_headers, title)
+    with SessionLocal() as db:
+        current = db.get(Meeting, meeting["id"])
+        current.status = status
+        current.ended_at = utcnow() if status == "ended" else None
+        recording = Recording(
+            tenant_id=current.tenant_id,
+            meeting_id=current.id,
+            egress_id=f"EG_{secrets.token_hex(8)}",
+            status="completed",
+            object_key=f"default/{current.meeting_code}/recording.mp4",
+            ended_at=utcnow(),
+        )
+        db.add(recording)
+        settings = db.get(SystemSetting, current.tenant_id)
+        if settings is None:
+            settings = SystemSetting(tenant_id=current.tenant_id)
+            db.add(settings)
+        settings.ai_enabled = True
+        settings.ai_api_key_enc = encrypt("test-key")
+        settings.transcription_enabled = True
+        settings.summary_enabled = True
+        settings.auto_transcription_enabled = True
+        settings.auto_summary_enabled = True
+        db.commit()
+        db.refresh(recording)
+        return meeting, recording.id
+
+
+def test_automatic_summary_requires_meeting_end_recording_and_switch(client, staff_headers, monkeypatch):
+    meeting, recording_id = completed_recording_fixture(client, staff_headers, status="active")
+    summaries = []
+    monkeypatch.setattr("app.ai_service._summarize", lambda *_args: summaries.append(True) or ("## 会议概览\n- 自动总结", False))
+    process_recording_ai(recording_id, automatic=True)
+    with SessionLocal() as db:
+        assert db.get(Recording, recording_id).ai_status == "idle"
+        current = db.get(Meeting, meeting["id"])
+        current.status = "ended"
+        current.recording_enabled = False
+        db.commit()
+    process_recording_ai(recording_id, automatic=True)
+    with SessionLocal() as db:
+        assert db.get(Recording, recording_id).ai_status == "idle"
+        current = db.get(Meeting, meeting["id"])
+        current.recording_enabled = True
+        settings = db.get(SystemSetting, current.tenant_id)
+        settings.transcription_enabled = False
+        settings.auto_transcription_enabled = False
+        db.commit()
+    process_recording_ai(recording_id, automatic=True)
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        assert recording.ai_status == "completed"
+        assert recording.summary == "## 会议概览\n- 自动总结"
+        assert "<h3>会议概览</h3>" in recording.summary_html
+        assert recording.ai_metadata["automatic"] is True
+        assert recording.ai_metadata["transcription"] is False
+    assert len(summaries) == 1
+
+
+def test_automatic_transcription_can_run_without_summary(client, staff_headers, monkeypatch):
+    _meeting, recording_id = completed_recording_fixture(client, staff_headers)
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        settings = db.get(SystemSetting, recording.tenant_id)
+        settings.auto_summary_enabled = False
+        db.commit()
+    monkeypatch.setattr("app.ai_service.storage.download_file", lambda *_args: None)
+    monkeypatch.setattr("app.ai_service._extract_audio", lambda *_args: (["recording.mp3"], []))
+    monkeypatch.setattr("app.ai_service._transcribe_media", lambda *_args: ("[00:00:00 - 00:00:02] 自动转录", [{"start": 0, "end": 2, "text": "自动转录"}]))
+    monkeypatch.setattr("app.ai_service._summarize", lambda *_args: (_ for _ in ()).throw(AssertionError("不应生成总结")))
+    process_recording_ai(recording_id, automatic=True)
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        assert recording.transcript == "[00:00:00 - 00:00:02] 自动转录"
+        assert recording.summary is None
+        assert recording.ai_status == "completed"
+        assert recording.ai_metadata["summary"] is False
+
+
+def test_failed_automatic_recording_is_not_retried_in_a_loop(client, staff_headers, monkeypatch):
+    meeting, recording_id = completed_recording_fixture(client, staff_headers)
+    attempts = []
+
+    def fail_once(recording_id, force=False, automatic=False):
+        attempts.append(recording_id)
+        with SessionLocal() as db:
+            recording = db.get(Recording, recording_id)
+            recording.ai_status = "failed"
+            recording.ai_error = "test failure"
+            db.commit()
+
+    monkeypatch.setattr("app.ai_service.process_recording_ai", fail_once)
+    process_meeting_ai(meeting["id"])
+    assert attempts == [recording_id]
+
+
+def test_meeting_end_and_recording_ready_schedule_automatic_ai(client, staff_headers, monkeypatch):
+    meeting, recording_id = completed_recording_fixture(client, staff_headers, status="active")
+    scheduled = []
+    monkeypatch.setattr("app.routers.meetings.schedule_meeting_ai", lambda meeting_id: scheduled.append(meeting_id))
+
+    async def fake_end_room(_room):
+        return None
+
+    monkeypatch.setattr("app.routers.meetings.lk.end_room", fake_end_room)
+    ended = client.post(f"/api/v1/meetings/{meeting['meeting_code']}/end", headers=host_headers(meeting))
+    assert ended.status_code == 200, ended.text
+    assert scheduled == [meeting["id"]]
+
+    webhook_calls = []
+    monkeypatch.setattr("app.routers.webhooks.schedule_meeting_ai", lambda meeting_id: webhook_calls.append(meeting_id))
+    monkeypatch.setattr("app.routers.webhooks.lk.egress_status_name", lambda _status: "EGRESS_COMPLETE")
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        event = SimpleNamespace(
+            event="egress_ended",
+            room=SimpleNamespace(name=meeting["room_name"]),
+            egress_info=SimpleNamespace(egress_id=recording.egress_id, status=3, error="", file_results=[]),
+        )
+        _handle_livekit_event(db, event)
+    assert webhook_calls == [meeting["id"]]
+
+
+def test_minutes_html_is_safe_downloadable_and_listed(client, staff_headers):
+    meeting, recording_id = completed_recording_fixture(client, staff_headers)
+    pending = client.get("/api/v1/meetings", headers=staff_headers, params={"status": "ended"})
+    pending_item = next(item for item in pending.json()["items"] if item["id"] == meeting["id"])
+    assert pending_item["ai_summary_status"] == "queued"
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        recording.ai_status = "processing"
+        recording.ai_metadata = {"summary": True}
+        db.commit()
+    processing = client.get("/api/v1/meetings", headers=staff_headers, params={"status": "ended"})
+    processing_item = next(item for item in processing.json()["items"] if item["id"] == meeting["id"])
+    assert processing_item["ai_summary_status"] == "processing"
+    with SessionLocal() as db:
+        recording = db.get(Recording, recording_id)
+        recording.summary = "# 会议概览\n<script>alert('xss')</script>\n- **行动项**：下周发布"
+        recording.summary_html = None
+        recording.ai_status = "completed"
+        recording.ai_stage = "completed"
+        db.commit()
+    response = client.get(f"/api/v1/recordings/{recording_id}/minutes", headers=staff_headers)
+    assert response.status_code == 200, response.text
+    assert "<h2>会议概览</h2>" in response.json()["summary_html"]
+    assert "<script>" not in response.json()["summary_html"]
+    assert "&lt;script&gt;" in response.json()["summary_html"]
+    assert "<strong>行动项</strong>" in response.json()["summary_html"]
+
+    document = client.get(f"/api/v1/recordings/{recording_id}/minutes/html", headers=staff_headers)
+    assert document.status_code == 200, document.text
+    assert document.headers["content-type"].startswith("text/html")
+    assert "default-src 'none'" in document.headers["content-security-policy"]
+    assert "<script>alert" not in document.text
+    assert "AI 会议纪要" in document.text
+
+    history = client.get("/api/v1/meetings", headers=staff_headers, params={"status": "ended"})
+    item = next(item for item in history.json()["items"] if item["id"] == meeting["id"])
+    assert item["ai_summary_status"] == "completed"
+    assert item["ai_minutes_recording_id"] == recording_id
+    assert client.get(f"/api/v1/recordings/{recording_id}/minutes").status_code == 401
 
 
 def test_ai_transcript_and_summary_are_saved(client, staff_headers, monkeypatch):
@@ -891,6 +1063,7 @@ def test_ai_transcript_and_summary_are_saved(client, staff_headers, monkeypatch)
         assert recording.transcript == "[00:00:00 - 00:00:03] 会议转录内容"
         assert recording.transcript_segments == [{"start": 0, "end": 3, "text": "会议转录内容"}]
         assert recording.summary == "会议摘要与行动项"
+        assert recording.summary_html == "<p>会议摘要与行动项</p>"
         assert recording.ai_stage == "completed"
         assert recording.ai_metadata["participant_count"] == 1
 

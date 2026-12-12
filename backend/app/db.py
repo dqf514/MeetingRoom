@@ -87,6 +87,8 @@ def apply_schema_updates() -> None:
             "ai_enabled": "BOOLEAN DEFAULT 0",
             "transcription_enabled": "BOOLEAN DEFAULT 1",
             "summary_enabled": "BOOLEAN DEFAULT 1",
+            "auto_transcription_enabled": "BOOLEAN DEFAULT 1",
+            "auto_summary_enabled": "BOOLEAN DEFAULT 1",
         },
         "participant_sessions": {
             "user_id": "VARCHAR(32)",
@@ -96,6 +98,7 @@ def apply_schema_updates() -> None:
             "transcript": "TEXT",
             "transcript_segments": "JSON DEFAULT '[]'",
             "summary": "TEXT",
+            "summary_html": "TEXT",
             "ai_status": "VARCHAR(16) DEFAULT 'idle'",
             "ai_stage": "VARCHAR(24) DEFAULT 'idle'",
             "ai_metadata": "JSON DEFAULT '{}'",

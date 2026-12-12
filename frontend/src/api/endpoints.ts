@@ -23,6 +23,7 @@ import type {
   Page,
   Participant,
   Recording,
+  RecordingMinutes,
   SystemSettings,
   Tenant,
   Usage,
@@ -289,6 +290,14 @@ export function stopRecording(id: string, hostToken: string): Promise<Recording>
 
 export function getRecording(id: string, hostToken = '', accessCode = ''): Promise<Recording> {
   return apiRequest<Recording>(`/recordings/${encodeURIComponent(id)}`, { hostToken: hostToken || undefined, accessCode: accessCode || undefined });
+}
+
+export function getRecordingMinutes(id: string, hostToken = '', accessCode = ''): Promise<RecordingMinutes> {
+  return apiRequest<RecordingMinutes>(`/recordings/${encodeURIComponent(id)}/minutes`, { hostToken: hostToken || undefined, accessCode: accessCode || undefined });
+}
+
+export function downloadRecordingMinutes(id: string, hostToken = '', accessCode = ''): Promise<Blob> {
+  return apiRequest<Blob>(`/recordings/${encodeURIComponent(id)}/minutes/html`, { hostToken: hostToken || undefined, accessCode: accessCode || undefined, responseType: 'blob' });
 }
 
 export function deleteRecording(id: string, hostToken = '', accessCode = ''): Promise<void> {
