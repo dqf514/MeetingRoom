@@ -491,6 +491,8 @@ export const EN: Record<string, string> = {
   '确认移除': 'Confirm removal',
   '加入视频会议': 'Join video meeting',
   '参会信息': 'Participant details',
+  '参会人员': 'Participants',
+  '暂无参会记录': 'No participant records',
   '你的姓名会显示给其他参会者': 'Your name will be visible to other participants',
   '你的姓名': 'Your name',
   '请输入会议密码': 'Enter the meeting password',

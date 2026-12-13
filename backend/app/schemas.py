@@ -45,6 +45,7 @@ class MeetingOut(BaseModel):
     desktop_reminder: bool
     join_url: str
     can_view_details: bool = True
+    participant_names: list[str] = Field(default_factory=list)
     ai_summary_status: Literal["none", "queued", "processing", "completed", "failed"] = "none"
     ai_minutes_recording_id: str | None = None
 

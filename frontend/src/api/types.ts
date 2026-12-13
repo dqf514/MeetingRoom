@@ -48,6 +48,7 @@ export type Meeting = {
   desktop_reminder: boolean;
   join_url: string; // absolute URL of the web meeting page
   can_view_details: boolean;
+  participant_names?: string[];
   ai_summary_status: 'none' | 'queued' | 'processing' | 'completed' | 'failed';
   ai_minutes_recording_id: string | null;
 };

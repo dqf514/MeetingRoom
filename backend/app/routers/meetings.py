@@ -79,6 +79,27 @@ def _ai_summary_state(db: Session, meeting: Meeting) -> tuple[str, str | None]:
     return "none", None
 
 
+def _participant_names(db: Session, meeting_id: str) -> list[str]:
+    sessions = (
+        db.query(ParticipantSession)
+        .filter(ParticipantSession.meeting_id == meeting_id)
+        .order_by(ParticipantSession.joined_at.asc(), ParticipantSession.id.asc())
+        .all()
+    )
+    names = []
+    seen = set()
+    for session in sessions:
+        name = session.display_name.strip()
+        if not name:
+            continue
+        key = f"user:{session.user_id}" if session.user_id else f"name:{name.casefold()}"
+        if key in seen:
+            continue
+        seen.add(key)
+        names.append(name)
+    return names
+
+
 def meeting_out(meeting: Meeting, db: Session | None = None, detail_access: bool = True, include_ai: bool = False) -> MeetingOut:
     recording_active = False
     ai_summary_status = "none"
@@ -123,6 +144,7 @@ def meeting_out(meeting: Meeting, db: Session | None = None, detail_access: bool
         desktop_reminder=meeting.desktop_reminder,
         join_url=f"{get_settings().web_base_url.rstrip('/')}/m/{meeting.meeting_code}",
         can_view_details=detail_access,
+        participant_names=_participant_names(db, meeting.id) if db is not None and detail_access else [],
         ai_summary_status=ai_summary_status,
         ai_minutes_recording_id=ai_minutes_recording_id,
     )

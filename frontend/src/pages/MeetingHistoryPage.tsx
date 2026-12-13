@@ -1,4 +1,4 @@
-import { BarChart3, CalendarClock, ChevronDown, ChevronUp, Eye, FileText, FileVideo, MessageSquare, RefreshCw, Search, UserCheck, Vote } from 'lucide-react';
+import { BarChart3, CalendarClock, ChevronDown, ChevronUp, Eye, FileText, FileVideo, MessageSquare, RefreshCw, Search, UserCheck, Users, Vote } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { listMeetingActivities, listMeetingRecordings, listMeetings, listUserOptions } from '../api/endpoints';
@@ -31,7 +31,7 @@ function activityText(activity: MeetingActivity): string {
 export default function MeetingHistoryPage() {
   usePageTitle('会议历史');
   const { token: accessCode, user } = useAuth();
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const navigate = useNavigate();
   const [items, setItems] = useState<Meeting[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -101,7 +101,7 @@ export default function MeetingHistoryPage() {
 
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase();
-    return keyword ? items.filter((meeting) => `${meeting.title} ${meeting.host_name} ${meeting.meeting_code}`.toLowerCase().includes(keyword)) : items;
+    return keyword ? items.filter((meeting) => `${meeting.title} ${meeting.host_name} ${meeting.meeting_code} ${(meeting.participant_names ?? []).join(' ')}`.toLowerCase().includes(keyword)) : items;
   }, [items, query]);
 
   return (
@@ -121,9 +121,14 @@ export default function MeetingHistoryPage() {
         const meta = meetingStatusMeta(meeting.status);
         const canManage = user?.role === 'admin' || meeting.owner_id === user?.id;
         const isExpanded = expanded === meeting.id;
+        const participantNames = meeting.participant_names ?? [];
         return <Panel key={meeting.id} bodyClassName="p-0" className="overflow-hidden transition-shadow hover:shadow-panel">
           <div className="flex flex-col gap-4 p-4 sm:p-5 lg:flex-row lg:items-center">
-            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-base font-bold tracking-[-0.01em] text-ink">{meeting.title}</h2><Badge tone={meta.tone}>{meta.label}</Badge>{meeting.password_required ? null : <Badge tone="muted">免密码</Badge>}{meeting.recurrence !== 'none' ? <Badge tone="muted">{meeting.recurrence === 'weekly' ? '每周会议' : '每月会议'}</Badge> : null}</div><p className="mt-1 text-xs text-ink-dim"><span className="font-mono tracking-wider">{meeting.meeting_code}</span> · 主持人 {meeting.host_name} · 计划 {formatDateTime(meeting.scheduled_start_at)}</p></div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-base font-bold tracking-[-0.01em] text-ink">{meeting.title}</h2><Badge tone={meta.tone}>{meta.label}</Badge>{meeting.password_required ? null : <Badge tone="muted">免密码</Badge>}{meeting.recurrence !== 'none' ? <Badge tone="muted">{meeting.recurrence === 'weekly' ? '每周会议' : '每月会议'}</Badge> : null}</div>
+              <p className="mt-1 text-xs text-ink-dim"><span className="font-mono tracking-wider">{meeting.meeting_code}</span> · 主持人 {meeting.host_name} · 计划 {formatDateTime(meeting.scheduled_start_at)}</p>
+              {meeting.can_view_details ? <p className="mt-2 flex items-start gap-1.5 text-xs text-ink-dim"><Users aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-faint" /><span className="leading-5"><span className="font-medium text-ink">{t('参会人员')} ({participantNames.length})</span>{participantNames.length ? `: ${participantNames.join(language === 'zh' ? '、' : ', ')}` : `: ${t('暂无参会记录')}`}</span></p> : null}
+            </div>
             <div className="flex flex-wrap gap-2">
               {meeting.ai_minutes_recording_id && meeting.ai_summary_status === 'completed' ? <Button size="xs" variant="confirm" icon={<FileText aria-hidden="true" className="h-4 w-4" />} onClick={() => navigate(`/recordings/${meeting.ai_minutes_recording_id}/minutes`)}>查看AI总结</Button> : null}
               {meeting.ai_minutes_recording_id && (meeting.ai_summary_status === 'queued' || meeting.ai_summary_status === 'processing') ? <Button size="xs" variant="subtle" busy>AI总结生成中</Button> : null}

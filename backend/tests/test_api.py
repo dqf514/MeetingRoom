@@ -2191,6 +2191,32 @@ def test_login_alone_does_not_bypass_other_meeting_password(client, staff_header
     assert accepted.status_code == 200, accepted.text
 
 
+def test_history_lists_every_participant_once_including_departed_guests(client, staff_headers):
+    meeting = create_meeting_for(client, staff_headers, "历史参会名单")
+    host = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "主持人", "host_token": meeting["host_token"]},
+    )
+    assert host.status_code == 200, host.text
+    for name in ("访客甲", "访客甲", "访客乙"):
+        joined = client.post(
+            f"/api/v1/meetings/{meeting['meeting_code']}/join",
+            json={"password": meeting["password"], "display_name": name},
+        )
+        assert joined.status_code == 200, joined.text
+    with SessionLocal() as db:
+        departed = db.query(ParticipantSession).filter(
+            ParticipantSession.meeting_id == meeting["id"], ParticipantSession.display_name == "访客甲"
+        ).first()
+        departed.left_at = utcnow()
+        db.commit()
+    assert client.post(f"/api/v1/meetings/{meeting['meeting_code']}/end", headers=staff_headers).status_code == 200
+
+    history = client.get("/api/v1/meetings", headers=staff_headers, params={"status": "ended", "limit": 100})
+    entry = next(item for item in history.json()["items"] if item["meeting_code"] == meeting["meeting_code"])
+    assert entry["participant_names"] == ["主持人", "访客甲", "访客乙"]
+
+
 def test_history_and_details_require_invitation_or_participation_even_for_admin(client, staff_headers):
     meeting = create_meeting_for(client, staff_headers, "历史隐私会议")
     other_admin = client.post("/api/v1/users", headers=staff_headers, json={"username": "history_admin", "display_name": "其他管理员", "password": "history-password", "role": "admin"}).json()
@@ -2214,9 +2240,11 @@ def test_history_and_details_require_invitation_or_participation_even_for_admin(
     owner_history = client.get("/api/v1/meetings", headers=staff_headers, params={"status": "ended", "limit": 100}).json()["items"]
     other_history = client.get("/api/v1/meetings", headers=other_headers, params={"status": "ended", "limit": 100}).json()["items"]
     invited_history = client.get("/api/v1/meetings", headers=invited_headers, params={"status": "ended", "limit": 100}).json()["items"]
-    assert any(item["meeting_code"] == meeting["meeting_code"] for item in owner_history)
+    owner_entry = next(item for item in owner_history if item["meeting_code"] == meeting["meeting_code"])
+    assert owner_entry["participant_names"] == ["创建者"]
     admin_entry = next(item for item in other_history if item["meeting_code"] == meeting["meeting_code"])
     assert admin_entry["can_view_details"] is False
+    assert admin_entry["participant_names"] == []
     assert all(item["meeting_code"] != meeting["meeting_code"] for item in invited_history)
     assert any(item["meeting_code"] == invited_meeting["meeting_code"] for item in invited_history)
     assert client.get(f"/api/v1/meetings/{invited_meeting['meeting_code']}/activities", headers=invited_headers).status_code == 200
