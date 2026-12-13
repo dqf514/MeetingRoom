@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AuthProvider } from './components/AuthProvider';
 import { BrandProvider } from './components/BrandProvider';
 import { ConsoleLayout } from './components/ConsoleLayout';
+import { DesktopUpdater } from './components/DesktopUpdater';
 import { EmbeddedBrowserNotice } from './components/EmbeddedBrowserNotice';
 import { PageTitleProvider } from './components/PageTitle';
 import { RequireAuth } from './components/RequireAuth';
@@ -86,6 +87,7 @@ export default function App() {
           <TopBar />
           <ReminderCenter />
           <EmbeddedBrowserNotice />
+          <DesktopUpdater />
           <Main />
         </div>
         </AuthProvider>

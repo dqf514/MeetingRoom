@@ -1,5 +1,4 @@
 import {
-  Brush,
   Link2,
   Maximize2,
   Minimize2,
@@ -40,7 +39,7 @@ import { useI18n } from '../i18n/I18nProvider';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { UserAvatar } from '../components/UserAvatar';
 import { describeError } from '../lib/errors';
-import { closeDesktopAnnotations, getMeetingWebOrigin, isDesktop, openDesktopAnnotations } from '../lib/desktop';
+import { getMeetingWebOrigin, isDesktop } from '../lib/desktop';
 import { formatDuration } from '../lib/format';
 import { clearHostToken, getKnownPassword, resolveHostToken } from '../lib/storage';
 import { getMediaAccessIssue, getMeetingAudioCaptureOptions, getMeetingRoomOptions, getScreenShareCaptureOptions, getScreenSharePublishOptions, MEETING_CONNECT_OPTIONS, useMeetingMediaPolicy } from './mediaPolicy';
@@ -439,14 +438,6 @@ function ControlBar({
   }, [leaveMenuOpen]);
 
   useEffect(() => {
-    if (!isDesktop()) return;
-    const action = isScreenShareEnabled ? openDesktopAnnotations : closeDesktopAnnotations;
-    void action().catch((requestError) => setError(describeError(requestError)));
-  }, [isScreenShareEnabled]);
-
-  useEffect(() => () => { void closeDesktopAnnotations(); }, []);
-
-  useEffect(() => {
     if (!error && !recording.error) return;
     const timer = window.setTimeout(() => {
       setError('');
@@ -612,12 +603,6 @@ function ControlBar({
             disabled={Boolean(mediaAccessIssue) || (!isHost && meeting?.screen_share_enabled === false)}
             title={mediaAccessIssue || (isHost || meeting?.screen_share_enabled !== false ? '共享当前屏幕或窗口' : '当前仅主持人可共享')}
           />{isHost ? <ShareModeDropdown allAllowed={meeting?.screen_share_enabled !== false} disabled={shareModeBusy || (!hostToken && !accessCode)} onChange={(allowAll) => void changeShareMode(allowAll)} /> : null}</div>
-          {isDesktop() && isScreenShareEnabled ? <MeetingControlButton
-            label="桌面标注"
-            icon={<Brush aria-hidden="true" className="h-4.5 w-4.5" />}
-            onClick={() => { void openDesktopAnnotations().catch((requestError) => setError(describeError(requestError))); }}
-            title="在共享的屏幕或窗口上方打开原生标注工具"
-          /> : null}
           {isHost ? <MeetingControlButton
             label={live ? '停止录制' : '录制'}
             icon={<Circle aria-hidden="true" className={`h-4 w-4 ${live ? 'fill-current' : ''}`} />}

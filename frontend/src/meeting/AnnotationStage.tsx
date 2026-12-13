@@ -1,16 +1,13 @@
-import { Brush, Camera, Check, ChevronDown, Circle, Eraser, PictureInPicture2, Square, Trash2, Type, Undo2, Users, X } from 'lucide-react';
+import { Brush, Camera, Check, ChevronDown, Circle, Eraser, Square, Trash2, Type, Undo2, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { createPortal } from 'react-dom';
 import { ParticipantTile, useLocalParticipant, useRoomContext, type TrackReference } from '@livekit/components-react';
 import { RoomEvent, type RemoteParticipant } from 'livekit-client';
 import { clearAnnotations, createAnnotation, deleteAnnotation, getMeeting, listAnnotations, sendChatFile, startAnnotationSession, updateAnnotationSettings } from '../api/endpoints';
 import type { Annotation, AnnotationKind, JoinResponse, Meeting } from '../api/types';
 import { Badge, Button, ErrorText, Field, Modal, inputClass } from '../components/ui';
 import { describeError } from '../lib/errors';
-import { isDesktop, openDesktopAnnotations } from '../lib/desktop';
 
 type Tool = AnnotationKind;
-type PictureInPictureApi = { requestWindow: (options: { width: number; height: number }) => Promise<Window> };
 type Geometry = { x: number; y: number; width: number; height: number };
 type Props = {
   trackRef: TrackReference;
@@ -102,7 +99,6 @@ export function AnnotationStage({ trackRef, code, join, meeting, hostToken, onMe
   const [textValue, setTextValue] = useState('');
   const [clearOpen, setClearOpen] = useState(false);
   const [aspect, setAspect] = useState(16 / 9);
-  const [floatingWindow, setFloatingWindow] = useState<Window | null>(null);
   const itemsRef = useRef(items);
   const presenterRef = useRef(false);
   const sessionEndRef = useRef(onSessionEnd);
@@ -212,7 +208,6 @@ export function AnnotationStage({ trackRef, code, join, meeting, hostToken, onMe
   function pointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
     if (!canEdit || !toolsOpen || busy || event.button !== 0) return;
     event.preventDefault();
-    if (localParticipant.isScreenShareEnabled && !floatingWindow) void openFloatingTools(true);
     const point = pointFromEvent(event);
     if (tool === 'text') {
       setTextPoint(point);
@@ -340,44 +335,6 @@ export function AnnotationStage({ trackRef, code, join, meeting, hostToken, onMe
     }
   }
 
-  async function openFloatingTools(silent = false) {
-    if (isDesktop()) {
-      try {
-        await openDesktopAnnotations();
-      } catch (requestError) {
-        if (!silent) setError(describeError(requestError));
-      }
-      return;
-    }
-    if (floatingWindow && !floatingWindow.closed) {
-      floatingWindow.focus();
-      return;
-    }
-    const api = (window as Window & { documentPictureInPicture?: PictureInPictureApi }).documentPictureInPicture;
-    if (!api) {
-      if (!silent) setError('当前浏览器不支持悬浮工具窗，请使用最新版 Edge 或 Chrome');
-      return;
-    }
-    try {
-      const pip = await api.requestWindow({ width: 680, height: 148 });
-      pip.document.title = 'Mark 标记工具';
-      pip.document.documentElement.dataset.theme = document.documentElement.dataset.theme ?? 'light';
-      pip.document.body.style.margin = '0';
-      pip.document.body.style.background = 'var(--color-panel)';
-      document.querySelectorAll('style, link[rel="stylesheet"]').forEach((node) => pip.document.head.appendChild(node.cloneNode(true)));
-      pip.addEventListener('pagehide', () => setFloatingWindow(null));
-      setFloatingWindow(pip);
-    } catch (requestError) {
-      if (!silent) setError(describeError(requestError));
-    }
-  }
-
-  useEffect(() => {
-    return () => {
-      floatingWindow?.close();
-    };
-  }, [floatingWindow]);
-
   useEffect(() => {
     window.localStorage.setItem('meeting_annotation_tool', tool);
     window.localStorage.setItem('meeting_annotation_color', color);
@@ -401,12 +358,10 @@ export function AnnotationStage({ trackRef, code, join, meeting, hostToken, onMe
       }
     };
     document.addEventListener('keydown', handleKeyboard);
-    floatingWindow?.document.addEventListener('keydown', handleKeyboard);
     return () => {
       document.removeEventListener('keydown', handleKeyboard);
-      floatingWindow?.document.removeEventListener('keydown', handleKeyboard);
     };
-  }, [canEdit, toolsOpen, textOpen, clearOpen, items, busy, floatingWindow]);
+  }, [canEdit, toolsOpen, textOpen, clearOpen, items, busy]);
 
   return (
     <div ref={containerRef} className="relative h-full w-full">
@@ -423,12 +378,7 @@ export function AnnotationStage({ trackRef, code, join, meeting, hostToken, onMe
       />
 
       <div className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col items-start gap-2">
-        {canEdit ? <Button size="xs" variant={toolsOpen ? 'confirm' : 'subtle'} icon={toolsOpen ? <X aria-hidden="true" className="h-4 w-4" /> : <Brush aria-hidden="true" className="h-4 w-4" />} title={toolsOpen ? '收起标记工具' : '展开标记工具并打开悬浮窗'} onClick={() => {
-          const next = !toolsOpen;
-          setToolsOpen(next);
-          if (next) void openFloatingTools(true);
-          else floatingWindow?.close();
-        }}>{toolsOpen ? '收起' : 'Mark 标记'}</Button> : null}
+        {canEdit ? <Button size="xs" variant={toolsOpen ? 'confirm' : 'subtle'} icon={toolsOpen ? <X aria-hidden="true" className="h-4 w-4" /> : <Brush aria-hidden="true" className="h-4 w-4" />} title={toolsOpen ? '收起标记工具' : '展开标记工具'} onClick={() => setToolsOpen((current) => !current)}>{toolsOpen ? '收起' : 'Mark 标记'}</Button> : null}
         {canEdit && toolsOpen ? <div className="max-w-full rounded-2xl border border-line bg-panel/95 p-1.5 shadow-2xl backdrop-blur">
           <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="标记工具">
             {TOOLS.map((item) => { const Icon = item.icon; return <Button key={item.kind} size="xs" variant={tool === item.kind ? 'confirm' : 'ghost'} className="h-11 w-11 px-0" icon={<Icon aria-hidden="true" className="h-5 w-5" />} aria-label={item.label} title={item.label} onClick={() => setTool(item.kind)} />; })}
@@ -436,7 +386,6 @@ export function AnnotationStage({ trackRef, code, join, meeting, hostToken, onMe
             <Button size="xs" variant="ghost" className="h-11 w-11 px-0" icon={<Undo2 aria-hidden="true" className="h-5 w-5" />} aria-label="撤销上一个标记" title="撤销上一个标记（仅自己的标记）" disabled={busy || items.length === 0} onClick={() => void undo()} />
             {isHost ? <Button size="xs" variant="ghost" className="h-11 w-11 px-0 !text-danger-soft" icon={<Trash2 aria-hidden="true" className="h-5 w-5" />} aria-label="清空全部标记" title="清空全部标记" disabled={busy || items.length === 0} onClick={() => setClearOpen(true)} /> : null}
             <Button size="xs" variant="ghost" className="h-11 w-11 px-0 text-link" busy={busy} icon={<Camera aria-hidden="true" className="h-5 w-5" />} aria-label="截图并保存为会议附件" title="截图并保存为会议附件" onClick={() => void saveScreenshot()} />
-            <Button size="xs" variant={floatingWindow ? 'confirm' : 'ghost'} className="h-11 w-11 px-0" icon={<PictureInPicture2 aria-hidden="true" className="h-5 w-5" />} aria-label="悬浮标记工具" title="在可拖动的独立窗口中打开标记工具" onClick={() => void openFloatingTools()} />
             <span className="mx-1 h-6 w-px bg-line" />
             <details className="relative" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) event.currentTarget.removeAttribute('open'); }}>
               <summary className="flex h-11 cursor-pointer list-none items-center gap-1.5 rounded-lg border border-line bg-bg px-2.5 text-xs text-ink outline-none transition hover:border-ink-faint/70 focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden" title="选择标记颜色" aria-label="选择标记颜色" style={{ listStyle: 'none' }}><span className="h-5 w-5 rounded-full border border-black/20" style={{ backgroundColor: color }} /><ChevronDown aria-hidden="true" className="h-3.5 w-3.5 text-ink-dim" /></summary>
@@ -457,19 +406,6 @@ export function AnnotationStage({ trackRef, code, join, meeting, hostToken, onMe
       <Modal open={clearOpen} title="清空全部标记？" onClose={() => setClearOpen(false)} footer={<><Button variant="subtle" onClick={() => setClearOpen(false)}>取消</Button><Button variant="danger" busy={busy} icon={<Eraser aria-hidden="true" className="h-4 w-4" />} onClick={() => void clear()}>确认清空</Button></>}>
         <p className="text-sm leading-6 text-ink-dim">所有与会者的标记都会从共享画面中移除，此操作不影响会议截图附件。</p>
       </Modal>
-      {floatingWindow ? createPortal(<div className="flex min-h-full flex-col gap-2 bg-panel p-3 text-ink">
-        <div className="flex items-center gap-2"><Brush aria-hidden="true" className="h-4 w-4 text-link" /><strong className="text-sm">Mark 标记工具</strong><span className="text-xs text-ink-dim">拖动标题栏移动</span><button type="button" aria-label="关闭悬浮工具" title="关闭悬浮工具" className="ml-auto rounded-lg p-2 text-ink-dim hover:bg-panel-2" onClick={() => floatingWindow.close()}><X aria-hidden="true" className="h-4 w-4" /></button></div>
-        <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="悬浮标记工具">
-          {TOOLS.map((item) => { const Icon = item.icon; return <Button key={item.kind} size="xs" variant={tool === item.kind ? 'confirm' : 'ghost'} className="h-11 w-11 px-0" icon={<Icon aria-hidden="true" className="h-5 w-5" />} aria-label={item.label} title={item.label} onClick={() => setTool(item.kind)} />; })}
-          <span className="mx-1 h-6 w-px bg-line" />
-          <Button size="xs" variant="ghost" className="h-11 w-11 px-0" icon={<Undo2 aria-hidden="true" className="h-5 w-5" />} aria-label="撤销上一个标记" title="撤销（Ctrl/⌘ Z）" disabled={busy || items.length === 0} onClick={() => void undo()} />
-          {isHost ? <Button size="xs" variant="ghost" className="h-11 w-11 px-0 !text-danger-soft" icon={<Trash2 aria-hidden="true" className="h-5 w-5" />} aria-label="清空全部标记" title="清空全部标记" disabled={busy || items.length === 0} onClick={() => setClearOpen(true)} /> : null}
-          <Button size="xs" variant="ghost" className="h-11 w-11 px-0 text-link" busy={busy} icon={<Camera aria-hidden="true" className="h-5 w-5" />} aria-label="截图并保存为会议附件" title="截图并保存为会议附件" onClick={() => void saveScreenshot()} />
-          <select className="h-11 rounded-lg border border-line bg-bg px-2 text-xs text-ink" value={color} aria-label="悬浮标记颜色" title="标记颜色" onChange={(event) => setColor(event.target.value)}>{COLORS.map((option) => <option key={option.value} value={option.value}>{option.name}</option>)}</select>
-          <select className="h-11 rounded-lg border border-line bg-bg px-2 text-xs text-ink" value={width} aria-label="悬浮标记粗细" title="标记粗细" onChange={(event) => setWidth(Number(event.target.value))}><option value={2}>细</option><option value={4}>中</option><option value={8}>粗</option><option value={12}>特粗</option></select>
-        </div>
-        <p className="text-xs text-ink-dim">B 画笔 · R 方框 · E 圆形 · T 文本 · Ctrl/⌘ Z 撤销。绘制在会议共享预览上。</p>
-      </div>, floatingWindow.document.body) : null}
     </div>
   );
 }

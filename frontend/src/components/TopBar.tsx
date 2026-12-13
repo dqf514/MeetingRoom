@@ -1,14 +1,16 @@
-import { KeyRound, Languages, LogOut, Moon, Sun, UserRound } from 'lucide-react';
+import { KeyRound, Languages, LogOut, Moon, RefreshCw, Sun, UserRound } from 'lucide-react';
 import { useI18n } from '../i18n/I18nProvider';
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { AuthDialog } from './AuthDialog';
 import { DesktopDownloadLink } from './DesktopDownloadLink';
+import { requestDesktopUpdateCheck } from './DesktopUpdater';
 import { ProfileDialog } from './ProfileDialog';
 import { useAuth } from './AuthProvider';
 import { BrandMark, useBrand } from './BrandProvider';
 import { useTheme } from './ThemeProvider';
 import { UserAvatar } from './UserAvatar';
+import { isDesktop } from '../lib/desktop';
 
 const NAV = [
   { to: '/console', label: '会议', end: true },
@@ -77,6 +79,7 @@ export function TopBar() {
               <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setProfileOpen(true); }} className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-left text-sm text-ink outline-none transition hover:bg-panel-2 focus-visible:ring-2 focus-visible:ring-focus"><UserRound aria-hidden="true" className="h-4 w-4 text-ink-dim" />{t('个人信息')}</button>
               <button type="button" role="menuitem" onClick={() => { toggleTheme(); setMenuOpen(false); }} className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-left text-sm text-ink outline-none transition hover:bg-panel-2 focus-visible:ring-2 focus-visible:ring-focus">{theme === 'light' ? <Moon aria-hidden="true" className="h-4 w-4 text-ink-dim" /> : <Sun aria-hidden="true" className="h-4 w-4 text-ink-dim" />}{theme === 'light' ? t('深色模式') : t('浅色模式')}</button>
               <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setPasswordOpen(true); }} className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-left text-sm text-ink outline-none transition hover:bg-panel-2 focus-visible:ring-2 focus-visible:ring-focus"><KeyRound aria-hidden="true" className="h-4 w-4 text-ink-dim" />{t('修改密码')}</button>
+              {isDesktop() ? <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); requestDesktopUpdateCheck(); }} className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-left text-sm text-ink outline-none transition hover:bg-panel-2 focus-visible:ring-2 focus-visible:ring-focus"><RefreshCw aria-hidden="true" className="h-4 w-4 text-ink-dim" />{t('检查更新')}</button> : null}
               <div className="my-1 border-t border-line/70" />
               <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void logout().then(() => navigate('/')); }} className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-left text-sm text-danger-soft outline-none transition hover:bg-danger/10 focus-visible:ring-2 focus-visible:ring-focus"><LogOut aria-hidden="true" className="h-4 w-4" />{t('退出')}</button>
             </div>
