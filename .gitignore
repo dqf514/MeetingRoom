@@ -14,6 +14,7 @@ frontend/dist/
 frontend/.vite/
 desktop/node_modules/
 desktop/dist/
+desktop/release/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
 .tmp/

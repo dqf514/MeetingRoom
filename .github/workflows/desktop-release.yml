@@ -51,4 +51,5 @@ jobs:
           generate_release_notes: true
           files: |
             desktop/release/MeetingRoom_*_x64-setup.exe
+            desktop/release/MeetingRoom-Windows.exe
             desktop/release/latest.json

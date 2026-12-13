@@ -14,6 +14,7 @@ mkdirSync(destinationDirectory, { recursive: true });
 mkdirSync(releaseDirectory, { recursive: true });
 copyFileSync(source, `${destinationDirectory}/MeetingRoom-Windows.exe`);
 copyFileSync(source, `${releaseDirectory}/${installerName}`);
+copyFileSync(source, `${releaseDirectory}/MeetingRoom-Windows.exe`);
 
 const manifest = {
   version,
