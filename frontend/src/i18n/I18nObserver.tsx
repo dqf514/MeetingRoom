@@ -7,7 +7,7 @@ const ATTRIBUTES = ['aria-label', 'title', 'placeholder', 'alt'];
 function translated(source: string, language: 'zh' | 'en'): string {
   if (language === 'zh') return source;
   const match = source.match(/^(\s*)([\s\S]*?)(\s*)$/);
-  return match ? `${match[1]}${translate(match[2])}${match[3]}` : source;
+  return match ? `${match[1]}${translate(match[2], {}, language)}${match[3]}` : source;
 }
 
 export function I18nObserver({ language }: { language: Language }) {

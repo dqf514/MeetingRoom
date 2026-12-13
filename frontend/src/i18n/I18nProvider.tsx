@@ -16,9 +16,9 @@ const I18nContext = createContext<I18nContextValue>({ language: 'zh', setLanguag
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>(() => window.localStorage.getItem('mc_language') === 'en' ? 'en' : 'zh');
+  setCurrentLanguage(language);
 
   useEffect(() => {
-    setCurrentLanguage(language);
     document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en';
     window.localStorage.setItem('mc_language', language);
   }, [language]);
