@@ -58,6 +58,7 @@ def test_create_meeting_is_idempotent(client, staff_headers):
     assert first.status_code == 201 and second.status_code == 201
     assert first.json()["meeting_code"] == second.json()["meeting_code"]
     assert len(first.json()["meeting_code"]) == 9
+    assert first.json()["max_participants"] == 10
     assert first.json()["room_name"].startswith("t_default_")
 
 

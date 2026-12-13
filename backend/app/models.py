@@ -129,7 +129,7 @@ class Meeting(Base):
     annotation_owner_identity: Mapped[str | None] = mapped_column(String(128), nullable=True)
     recording_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     recording_auto_started: Mapped[bool] = mapped_column(Boolean, default=False)
-    max_participants: Mapped[int] = mapped_column(Integer, default=50)
+    max_participants: Mapped[int] = mapped_column(Integer, default=10)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

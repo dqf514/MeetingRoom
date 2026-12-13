@@ -59,7 +59,7 @@ class MeetingCreate(BaseModel):
     description: str = Field(default="", max_length=2000)
     host_name: str | None = Field(default=None, max_length=100)
     host_user_id: str | None = None
-    max_participants: int = Field(default=50, ge=2, le=500)
+    max_participants: int = Field(default=10, ge=2, le=500)
     recording_enabled: bool = True
     password_required: bool = True
     screen_share_enabled: bool = True

@@ -254,7 +254,7 @@ export default function DashboardPage() {
                   <HostAccountInput users={users} value={hostUserId} onChange={setHostUserId} className="create-meeting-input h-12 bg-panel text-[15px]" />
                 </Field>
                 <Field label="人数上限">
-                  <input className={createInputClass} value={maxParticipants} inputMode="numeric" maxLength={3} placeholder="50" aria-label="人数上限，2 到 500 人" onChange={(event) => setMaxParticipants(event.target.value.replace(/[^\d]/g, ''))} />
+                  <input className={createInputClass} value={maxParticipants} inputMode="numeric" maxLength={3} placeholder="10" aria-label="人数上限，2 到 500 人" onChange={(event) => setMaxParticipants(event.target.value.replace(/[^\d]/g, ''))} />
                 </Field>
               </div>
               <div className={`grid gap-4 sm:grid-cols-2 ${recurrence !== 'none' ? 'xl:grid-cols-5' : 'xl:grid-cols-4'}`}>
