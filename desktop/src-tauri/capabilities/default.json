@@ -1,13 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "MeetingRoom desktop and annotation windows",
-  "windows": ["main", "toolbar", "overlay"],
+  "description": "MeetingRoom desktop main window",
+  "windows": ["main"],
   "permissions": [
     "core:default",
-    "global-shortcut:allow-register",
-    "global-shortcut:allow-unregister",
-    "global-shortcut:allow-unregister-all",
     "notification:default",
     {
       "identifier": "http:default",

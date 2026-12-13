@@ -76,7 +76,6 @@ const PATTERNS: [RegExp, (...groups: string[]) => string][] = [
   [/^编辑 (.+) 的资料$/, (name) => `Edit ${name}'s profile`],
   [/^重置 (.+) 的密码$/, (name) => `Reset ${name}'s password`],
   [/^(\d+) 个$/, (count) => `${count} annotations`],
-  [/^全局快捷键 (.+) 被占用，请关闭冲突程序后重启标注助手$/, (shortcut) => `Global shortcut ${shortcut} is already in use. Close the conflicting app and restart the annotation assistant.`],
   [/^(\d+) 条$/, (count) => `${count} messages`],
 ];
 

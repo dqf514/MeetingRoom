@@ -1,6 +1,6 @@
 [package]
 name = "meetingroom-desktop"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.77.2"
 
@@ -9,7 +9,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-global-shortcut = "2"
 tauri-plugin-http = "=2.9.0"
 tauri-plugin-notification = "2"
 tauri-plugin-updater = "2"

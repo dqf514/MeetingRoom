@@ -27,15 +27,6 @@ export function getMeetingWebOrigin(): string {
   return getDesktopServerOrigin() || window.location.origin;
 }
 
-export async function openDesktopAnnotations(): Promise<void> {
-  if (isDesktop()) await invoke('open_annotation_tools');
-}
-
-export async function closeDesktopAnnotations(): Promise<void> {
-  if (isDesktop()) await invoke('close_annotation_tools');
-}
-
-
 export async function showMeetingNotification(title: string, body: string): Promise<void> {
   if (isDesktop()) {
     await invoke('show_meeting_notification', { title, body });
