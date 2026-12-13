@@ -36,7 +36,6 @@ import { Badge, Button, ConfirmDialog, ErrorText, Field, Modal, inputClass } fro
 import { useAuth } from '../components/AuthProvider';
 import { useBrand } from '../components/BrandProvider';
 import { useI18n } from '../i18n/I18nProvider';
-import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { UserAvatar } from '../components/UserAvatar';
 import { describeError } from '../lib/errors';
 import { getMeetingWebOrigin, isDesktop } from '../lib/desktop';
@@ -884,7 +883,6 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
           {VIEW_OPTIONS.map((option) => <option key={option.value} value={option.value}>{t(option.label)}</option>)}
         </select>
         <div className="ml-2 hidden items-center gap-2 sm:flex">
-          <LanguageSwitcher compact />
           {!isDesktop() ? <Button variant="ghost" size="sm" icon={fullscreen ? <Minimize2 aria-hidden="true" className="h-4 w-4" /> : <Maximize2 aria-hidden="true" className="h-4 w-4" />} onClick={() => void toggleFullscreen()} title={fullscreen ? '退出全屏（Esc）' : '全屏显示（Esc 退出）'}>{fullscreen ? '退出全屏' : '全屏'}</Button> : null}
           {meeting ? <Button variant="subtle" size="sm" icon={<Link2 aria-hidden="true" className="h-4 w-4" />} onClick={() => setInviteOpen(true)}>邀请</Button> : null}
         </div>
