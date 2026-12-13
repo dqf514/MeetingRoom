@@ -67,6 +67,7 @@ class AuthSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_used_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    remember_me: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class ApiKey(Base):

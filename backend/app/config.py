@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     admin_username: str = "admin"
     admin_password: str = ""
     session_ttl_hours: int = 12
+    desktop_session_ttl_days: int = 365
 
     tenant_slug: str = "default"
     tenant_name: str = "公司内部"

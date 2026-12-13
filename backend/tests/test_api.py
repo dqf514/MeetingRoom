@@ -15,7 +15,7 @@ from app.ai_service import _extract_audio, _meeting_context, _meeting_screenshot
 from app.db import SessionLocal
 from app.maintenance import close_empty_meetings, purge_deleted_recordings
 from app.minutes_service import screenshot_gallery_html
-from app.models import AIModel, AIUsage, AuditLog, ChatMessage, Meeting, MeetingReminder, ParticipantSession, Recording, SystemSetting, utcnow
+from app.models import AIModel, AIUsage, AuditLog, AuthSession, ChatMessage, Meeting, MeetingReminder, ParticipantSession, Recording, SystemSetting, utcnow
 from app.reminder_service import process_due_reminders
 from app.routers.webhooks import _handle_livekit_event
 from app.security import client_ip, encrypt, sign
@@ -49,6 +49,34 @@ def test_create_meeting_requires_credentials(client):
     response = client.post("/api/v1/meetings", json={"title": "x", "host_name": "y"})
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "login_required"
+
+
+def test_desktop_remembered_session_is_long_lived_and_renewed(client):
+    challenge = client.get("/api/v1/auth/captcha").json()
+    answer = "".join(re.findall(r"<text[^>]*>([A-Z0-9])</text>", challenge["svg"]))
+    logged_in = client.post("/api/v1/auth/login", json={
+        "username": "admin",
+        "password": "test-admin-password",
+        "captcha_id": challenge["id"],
+        "captcha_answer": answer,
+        "remember_me": True,
+    })
+    assert logged_in.status_code == 200, logged_in.text
+    token = logged_in.json()["token"]
+    assert datetime.fromisoformat(logged_in.json()["expires_at"]) > datetime.now(timezone.utc) + timedelta(days=300)
+    with SessionLocal() as db:
+        session = db.query(AuthSession).filter(AuthSession.remember_me.is_(True)).one()
+        session.last_used_at = utcnow() - timedelta(minutes=2)
+        session.expires_at = utcnow() + timedelta(days=1)
+        db.commit()
+
+    current = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert current.status_code == 200
+    with SessionLocal() as db:
+        session = db.query(AuthSession).filter(AuthSession.remember_me.is_(True)).one()
+        assert session.expires_at > utcnow() + timedelta(days=300)
+    assert client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {token}"}).status_code == 204
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
 def test_create_meeting_is_idempotent(client, staff_headers):

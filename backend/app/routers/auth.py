@@ -67,19 +67,20 @@ async def login(payload: LoginRequest, request: Request, db: Session = Depends(g
         _auth_audit(db, request, "auth.login_failed", user=user, detail={"reason": "invalid_credentials"})
         raise AppError("invalid_credentials", "用户名或密码错误", 401)
 
-    return create_login_response(db, user, request, "auth.login")
+    return create_login_response(db, user, request, "auth.login", payload.remember_me)
 
 
-def create_login_response(db: Session, user: User, request: Request | None = None, audit_action: str | None = None) -> LoginResponse:
+def create_login_response(db: Session, user: User, request: Request | None = None, audit_action: str | None = None, remember_me: bool = False) -> LoginResponse:
     now = utcnow()
     db.query(AuthSession).filter(AuthSession.expires_at <= now).delete(synchronize_session=False)
     token = secrets.token_urlsafe(32)
-    expires_at = now + timedelta(hours=get_settings().session_ttl_hours)
+    expires_at = now + (timedelta(days=get_settings().desktop_session_ttl_days) if remember_me else timedelta(hours=get_settings().session_ttl_hours))
     session = AuthSession(
         user_id=user.id,
         tenant_id=user.tenant_id,
         token_hash=session_token_hash(token),
         expires_at=expires_at,
+        remember_me=remember_me,
     )
     user.last_login_at = now
     db.add(session)
@@ -160,7 +161,7 @@ async def email_login(payload: EmailLoginRequest, request: Request, db: Session 
         )
         db.add(user)
     db.commit()
-    return create_login_response(db, user, request, "auth.email_login")
+    return create_login_response(db, user, request, "auth.email_login", payload.remember_me)
 
 
 @router.get("/me", response_model=UserOut)

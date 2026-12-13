@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { changePassword as changePasswordRequest, getCurrentUser, login as loginRequest, loginWithEmail as emailLoginRequest, logout as logoutRequest, updateAvatar as updateAvatarRequest, updateProfile as updateProfileRequest } from '../api/endpoints';
 import type { LoginResponse, User } from '../api/types';
+import { ApiError } from '../api/client';
 import { clearAuthSession, getAuthSession, setAuthSession } from '../lib/storage';
 
 const SESSION_EXPIRED_EVENT = 'mc:session-expired';
@@ -37,8 +38,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthSession(next);
         setSession(next);
       })
-      .catch(() => {
-        if (!cancelled) {
+      .catch((error: unknown) => {
+        if (!cancelled && error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           clearAuthSession();
           setSession(null);
         }

@@ -41,6 +41,9 @@ def apply_schema_updates() -> None:
             "avatar_mime": "VARCHAR(64) DEFAULT ''",
             "avatar_version": "INTEGER DEFAULT 0",
         },
+        "auth_sessions": {
+            "remember_me": "BOOLEAN DEFAULT 0",
+        },
         "meetings": {
             "description": "TEXT DEFAULT ''",
             "password_enc": "TEXT DEFAULT ''",

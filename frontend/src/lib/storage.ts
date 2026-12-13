@@ -1,4 +1,5 @@
 import type { JoinResponse, LoginResponse } from '../api/types';
+import { isDesktop } from './desktop';
 
 const DISPLAY_NAME_KEY = 'mc_display_name';
 const DEFAULT_HOST_TOKEN_KEY = 'mc_host_token_default';
@@ -40,11 +41,14 @@ function safeRemove(storage: Storage | undefined, key: string): void {
 }
 
 export function getAuthSession(): LoginResponse | null {
-  const raw = safeGet(window.sessionStorage, AUTH_SESSION_KEY);
+  const desktop = isDesktop();
+  const raw = safeGet(desktop ? window.localStorage : window.sessionStorage, AUTH_SESSION_KEY)
+    ?? (desktop ? safeGet(window.sessionStorage, AUTH_SESSION_KEY) : null);
   if (!raw) return null;
   try {
     const session = JSON.parse(raw) as LoginResponse;
-    if (!session.token || !session.user?.id || new Date(session.expires_at).getTime() <= Date.now()) return null;
+    if (!session.token || !session.user?.id || (!desktop && new Date(session.expires_at).getTime() <= Date.now())) return null;
+    if (desktop) setAuthSession(session);
     return session;
   } catch {
     return null;
@@ -52,10 +56,13 @@ export function getAuthSession(): LoginResponse | null {
 }
 
 export function setAuthSession(session: LoginResponse): void {
-  safeSet(window.sessionStorage, AUTH_SESSION_KEY, JSON.stringify(session));
+  const persistent = isDesktop();
+  safeSet(persistent ? window.localStorage : window.sessionStorage, AUTH_SESSION_KEY, JSON.stringify(session));
+  if (persistent) safeRemove(window.sessionStorage, AUTH_SESSION_KEY);
 }
 
 export function clearAuthSession(): void {
+  safeRemove(window.localStorage, AUTH_SESSION_KEY);
   safeRemove(window.sessionStorage, AUTH_SESSION_KEY);
 }
 

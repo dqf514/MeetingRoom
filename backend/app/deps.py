@@ -1,5 +1,6 @@
 import hashlib
 from dataclasses import dataclass
+from datetime import timedelta
 
 import jwt
 from fastapi import Depends, Request
@@ -101,6 +102,8 @@ async def _user_auth(request: Request, db: Session) -> Auth | None:
     now = utcnow()
     if (now - session.last_used_at).total_seconds() >= 60:
         session.last_used_at = now
+        if session.remember_me:
+            session.expires_at = now + timedelta(days=get_settings().desktop_session_ttl_days)
         db.commit()
     return Auth(kind="user", tenant_id=user.tenant_id, user_id=user.id, session_id=session.id, role=user.role)
 

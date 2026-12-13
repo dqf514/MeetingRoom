@@ -588,6 +588,7 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     captcha_id: str = Field(min_length=16, max_length=64)
     captcha_answer: str = Field(min_length=5, max_length=5)
+    remember_me: bool = False
 
 
 class LoginResponse(BaseModel):
@@ -603,6 +604,7 @@ class EmailCodeRequest(BaseModel):
 class EmailLoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=320)
     code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
+    remember_me: bool = False
 
 
 class EmailCodeOut(BaseModel):

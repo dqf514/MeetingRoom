@@ -1,4 +1,5 @@
 import { ApiError, apiRequest, getApiBase } from './client';
+import { isDesktop } from '../lib/desktop';
 import type {
   ApiKeyCreated,
   ApiKeyInfo,
@@ -39,7 +40,7 @@ export function getCaptcha(): Promise<Captcha> {
 export function login(username: string, password: string, captchaId: string, captchaAnswer: string): Promise<LoginResponse> {
   return apiRequest<LoginResponse>('/auth/login', {
     method: 'POST',
-    body: { username, password, captcha_id: captchaId, captcha_answer: captchaAnswer },
+    body: { username, password, captcha_id: captchaId, captcha_answer: captchaAnswer, remember_me: isDesktop() },
   });
 }
 
@@ -48,7 +49,7 @@ export function requestEmailCode(email: string): Promise<{ ok: boolean; detail: 
 }
 
 export function loginWithEmail(email: string, code: string): Promise<LoginResponse> {
-  return apiRequest<LoginResponse>('/auth/email/login', { method: 'POST', body: { email, code } });
+  return apiRequest<LoginResponse>('/auth/email/login', { method: 'POST', body: { email, code, remember_me: isDesktop() } });
 }
 
 export function getCurrentUser(token: string): Promise<User> {
