@@ -40,7 +40,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENENEY5ODA5MEI1QUUzOUIKUldTYjQxb0xDWmhQelhNTHJ1aWdVQTR5ckpheWhhSk50SkVFR1hZOXpNWHNjNkE4cTRNVTFhRE4K",
       "endpoints": [
-        "https://vc.hmvic.cn/downloads/latest.json"
+        "https://github.com/dqf514/MeetingRoom/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"
