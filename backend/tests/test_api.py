@@ -59,7 +59,48 @@ def test_create_meeting_is_idempotent(client, staff_headers):
     assert first.json()["meeting_code"] == second.json()["meeting_code"]
     assert len(first.json()["meeting_code"]) == 9
     assert first.json()["max_participants"] == 10
+    assert first.json()["camera_enabled"] is False
     assert first.json()["room_name"].startswith("t_default_")
+
+
+def test_camera_permission_defaults_disabled_and_updates_live_grants(client, staff_headers, monkeypatch):
+    meeting = create_meeting_for(client, staff_headers)
+    joined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "主持人", "host_token": meeting["host_token"]},
+    )
+    assert joined.status_code == 200, joined.text
+    claims = jwt.decode(joined.json()["token"], options={"verify_signature": False})
+    sources = claims["video"]["canPublishSources"]
+    assert "microphone" in sources and "camera" not in sources
+
+    notifications = []
+    async def fake_notify(room_name):
+        notifications.append(room_name)
+
+    monkeypatch.setattr("app.routers.meetings.lk.notify_meeting_settings_changed", fake_notify)
+    enabled = client.patch(
+        f"/api/v1/meetings/{meeting['meeting_code']}",
+        headers=host_headers(meeting),
+        json={"camera_enabled": True},
+    )
+    assert enabled.status_code == 200, enabled.text
+    assert enabled.json()["camera_enabled"] is True
+    rejoined = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "主持人", "host_token": meeting["host_token"]},
+    )
+    updated_claims = jwt.decode(rejoined.json()["token"], options={"verify_signature": False})
+    assert "camera" in updated_claims["video"]["canPublishSources"]
+
+    disabled = client.patch(
+        f"/api/v1/meetings/{meeting['meeting_code']}",
+        headers=host_headers(meeting),
+        json={"camera_enabled": False},
+    )
+    assert disabled.status_code == 200
+    assert disabled.json()["camera_enabled"] is False
+    assert notifications == [meeting["room_name"], meeting["room_name"]]
 
 
 def test_meeting_host_account_assignment_and_edit(client, staff_headers):
@@ -144,7 +185,7 @@ def test_join_flow(client, staff_headers):
     assert claims["video"]["room"] == meeting["room_name"]
     assert claims["video"]["canPublish"] is True
     assert claims["video"]["canPublishData"] is False
-    assert set(claims["video"]["canPublishSources"]) == {"camera", "microphone", "screen_share", "screen_share_audio"}
+    assert set(claims["video"]["canPublishSources"]) == {"microphone", "screen_share", "screen_share_audio"}
 
     host = client.post(
         f"/api/v1/meetings/{meeting['meeting_code']}/join",
@@ -155,7 +196,7 @@ def test_join_flow(client, staff_headers):
     host_claims = json.loads(base64.urlsafe_b64decode(host.json()["token"].split(".")[1] + "==").decode())
     assert host_claims["video"]["canPublish"] is True
     assert host_claims["video"]["canPublishData"] is True
-    assert set(host_claims["video"]["canPublishSources"]) == {"camera", "microphone", "screen_share", "screen_share_audio"}
+    assert set(host_claims["video"]["canPublishSources"]) == {"microphone", "screen_share", "screen_share_audio"}
 
 
 def test_microphone_invitation_grants_only_confirmed_participant(client, staff_headers):
@@ -331,7 +372,7 @@ def test_screen_share_can_be_disabled(client, staff_headers):
     created = client.post(
         "/api/v1/meetings",
         headers=staff_headers,
-        json={"title": "禁共享会议", "host_name": "主持人", "screen_share_enabled": False},
+        json={"title": "禁共享会议", "host_name": "主持人", "screen_share_enabled": False, "camera_enabled": True},
     )
     meeting = created.json()
     assert meeting["screen_share_enabled"] is False
@@ -340,7 +381,13 @@ def test_screen_share_can_be_disabled(client, staff_headers):
         json={"password": "", "display_name": "主持人", "host_token": meeting["host_token"]},
     )
     claims = json.loads(base64.urlsafe_b64decode(joined.json()["token"].split(".")[1] + "==").decode())
-    assert set(claims["video"]["canPublishSources"]) == {"camera", "microphone"}
+    assert set(claims["video"]["canPublishSources"]) == {"camera", "microphone", "screen_share", "screen_share_audio"}
+    guest = client.post(
+        f"/api/v1/meetings/{meeting['meeting_code']}/join",
+        json={"password": meeting["password"], "display_name": "普通参会者"},
+    )
+    guest_claims = json.loads(base64.urlsafe_b64decode(guest.json()["token"].split(".")[1] + "==").decode())
+    assert set(guest_claims["video"]["canPublishSources"]) == {"camera", "microphone"}
 
 
 def test_join_meeting_without_password(client, staff_headers):

@@ -47,6 +47,7 @@ def apply_schema_updates() -> None:
             "owner_id": "VARCHAR(32)",
             "host_identity": "VARCHAR(128)",
             "screen_share_enabled": "BOOLEAN DEFAULT 1",
+            "camera_enabled": "BOOLEAN DEFAULT 0",
             "annotation_enabled": "BOOLEAN DEFAULT 0",
             "annotation_owner_identity": "VARCHAR(128)",
             "recording_enabled": "BOOLEAN DEFAULT 1",

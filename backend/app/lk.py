@@ -7,9 +7,6 @@ from livekit import api as lkapi
 
 from .config import get_settings
 
-PUBLISH_SOURCES = ["camera", "microphone", "screen_share", "screen_share_audio"]
-
-
 class LiveKitError(Exception):
     pass
 
@@ -32,6 +29,7 @@ def issue_token(
     tenant_id: str,
     meeting_code: str,
     screen_share_enabled: bool = True,
+    camera_enabled: bool = False,
     activity_identity: str | None = None,
     avatar_url: str = "",
 ) -> str:
@@ -43,7 +41,11 @@ def issue_token(
     token.with_identity(identity).with_name(name)
     token.with_metadata(json.dumps({"tenant_id": tenant_id, "meeting_code": meeting_code, "role": role, "avatar_url": avatar_url}, ensure_ascii=False))
     token.with_attributes({"tenant_id": tenant_id, "meeting_code": meeting_code, "role": role})
-    sources = PUBLISH_SOURCES if screen_share_enabled else ["camera", "microphone"]
+    sources = ["microphone"]
+    if camera_enabled:
+        sources.append("camera")
+    if screen_share_enabled or role == "host":
+        sources.extend(["screen_share", "screen_share_audio"])
     token.with_grants(
         lkapi.VideoGrants(
             room_join=True,
@@ -97,8 +99,10 @@ async def end_room(room_name: str) -> None:
         await client.room.delete_room(lkapi.DeleteRoomRequest(room=room_name))
 
 
-async def allow_participant_microphone(room_name: str, identity: str, screen_share_enabled: bool) -> None:
-    sources = [lkapi.TrackSource.CAMERA, lkapi.TrackSource.MICROPHONE]
+async def allow_participant_microphone(room_name: str, identity: str, screen_share_enabled: bool, camera_enabled: bool) -> None:
+    sources = [lkapi.TrackSource.MICROPHONE]
+    if camera_enabled:
+        sources.append(lkapi.TrackSource.CAMERA)
     if screen_share_enabled:
         sources.extend([lkapi.TrackSource.SCREEN_SHARE, lkapi.TrackSource.SCREEN_SHARE_AUDIO])
     async with _client() as client:
@@ -116,9 +120,11 @@ async def allow_participant_microphone(room_name: str, identity: str, screen_sha
         )
 
 
-async def set_participant_role(room_name: str, identity: str, role: str, tenant_id: str, meeting_code: str, screen_share_enabled: bool) -> None:
-    sources = [lkapi.TrackSource.CAMERA, lkapi.TrackSource.MICROPHONE]
-    if screen_share_enabled:
+async def set_participant_role(room_name: str, identity: str, role: str, tenant_id: str, meeting_code: str, screen_share_enabled: bool, camera_enabled: bool) -> None:
+    sources = [lkapi.TrackSource.MICROPHONE]
+    if camera_enabled:
+        sources.append(lkapi.TrackSource.CAMERA)
+    if screen_share_enabled or role == "host":
         sources.extend([lkapi.TrackSource.SCREEN_SHARE, lkapi.TrackSource.SCREEN_SHARE_AUDIO])
     async with _client() as client:
         await client.room.update_participant(
@@ -133,6 +139,18 @@ async def set_participant_role(room_name: str, identity: str, role: str, tenant_
                     can_publish_data=True,
                     can_publish_sources=sources,
                 ),
+            )
+        )
+
+
+async def notify_meeting_settings_changed(room_name: str) -> None:
+    async with _client() as client:
+        await client.room.send_data(
+            lkapi.SendDataRequest(
+                room=room_name,
+                data=json.dumps({"type": "settings_changed"}).encode(),
+                kind=lkapi.DataPacket.Kind.RELIABLE,
+                topic="meeting-settings",
             )
         )
 

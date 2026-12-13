@@ -216,14 +216,15 @@ export default function MeetingPage() {
                 <button
                   type="button"
                   aria-pressed={initialVideo}
-                  className={`flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-focus ${initialVideo ? 'border-go/50 bg-go/15 text-success' : 'border-line bg-panel-2 text-ink-dim hover:text-ink'}`}
+                  disabled={!meeting?.camera_enabled}
+                  className={`flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-50 ${initialVideo ? 'border-go/50 bg-go/15 text-success' : 'border-line bg-panel-2 text-ink-dim hover:text-ink'}`}
                   onClick={() => setInitialVideo((enabled) => !enabled)}
                 >
                   {initialVideo ? <Video aria-hidden="true" className="h-4 w-4" /> : <VideoOff aria-hidden="true" className="h-4 w-4" />}
                   摄像头{initialVideo ? '开启' : '关闭'}
                 </button>
               </div>
-              <p className="mt-2 text-xs text-ink-faint">开启后，浏览器可能会在加入时请求设备权限</p>
+              <p className="mt-2 text-xs text-ink-faint">{meeting?.camera_enabled ? '开启后，浏览器可能会在加入时请求设备权限' : '主持人已禁止此会议开启摄像头'}</p>
             </fieldset> : <p className="rounded-xl border border-line/70 bg-panel-2/50 p-3 text-xs leading-5 text-ink-dim">参会者默认静音并关闭摄像头，入会后可在控制栏自行开启。</p>}
             <ErrorText>{error}</ErrorText>
             <div className="flex flex-col gap-2 pt-1 sm:flex-row">

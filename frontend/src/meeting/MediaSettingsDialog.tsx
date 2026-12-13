@@ -3,6 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalParticipant, usePreviewTracks, useRoomContext } from '@livekit/components-react';
 import { LocalVideoTrack, Track } from 'livekit-client';
 import { Button, ErrorText, Field, Modal, inputClass } from '../components/ui';
+import { patchMeeting } from '../api/endpoints';
+import type { Meeting } from '../api/types';
+import { useAuth } from '../components/AuthProvider';
 import { describeError } from '../lib/errors';
 import { ENHANCED_NOISE_KEY, getMediaAccessIssue, useMeetingMediaPolicy } from './mediaPolicy';
 
@@ -33,8 +36,9 @@ function deviceOptions(devices: MediaDeviceInfo[], fallback: string) {
   ));
 }
 
-export function MediaSettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function MediaSettingsDialog({ open, onClose, code, meeting, hostToken, isHost, onMeetingChange }: { open: boolean; onClose: () => void; code: string; meeting: Meeting; hostToken: string; isHost: boolean; onMeetingChange: (meeting: Meeting) => void }) {
   const room = useRoomContext();
+  const { token: accessCode } = useAuth();
   const mediaPolicy = useMeetingMediaPolicy();
   const { localParticipant, isCameraEnabled } = useLocalParticipant();
   const mediaAccessIssue = getMediaAccessIssue();
@@ -51,9 +55,10 @@ export function MediaSettingsDialog({ open, onClose }: { open: boolean; onClose:
   const microphones = useDeviceList('audioinput', open, onDeviceError);
   const outputs = useDeviceList('audiooutput', open, onDeviceError);
   const outputSupported = 'setSinkId' in HTMLMediaElement.prototype;
+  const cameraAllowed = meeting.camera_enabled;
   const previewTracks = usePreviewTracks({
     audio: false,
-    video: open && previewEnabled && !isCameraEnabled && !mediaAccessIssue ? {
+    video: open && cameraAllowed && previewEnabled && !isCameraEnabled && !mediaAccessIssue ? {
       deviceId: cameraId ? { ideal: cameraId } : undefined,
       resolution: { width: mediaPolicy.camera_width, height: mediaPolicy.camera_height, frameRate: mediaPolicy.camera_framerate },
     } : false,
@@ -98,6 +103,13 @@ export function MediaSettingsDialog({ open, onClose }: { open: boolean; onClose:
     });
   }
 
+  async function changeCameraPermission(enabled: boolean) {
+    await run(async () => {
+      const updated = await patchMeeting(code, hostToken, { camera_enabled: enabled }, accessCode);
+      onMeetingChange(updated);
+    });
+  }
+
   async function toggleEnhancedNoise(enabled: boolean) {
     setEnhancedNoise(enabled);
     window.localStorage.setItem(ENHANCED_NOISE_KEY, String(enabled));
@@ -113,6 +125,7 @@ export function MediaSettingsDialog({ open, onClose }: { open: boolean; onClose:
 
   return (
     <Modal open={open} title="媒体设备" onClose={onClose} width="max-w-4xl" bodyClassName="p-5 sm:p-6" footer={<Button variant="confirm" onClick={onClose}>完成</Button>}>
+      {isHost ? <section className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-line bg-panel-2/35 px-4 py-3"><div><h3 className="text-sm font-semibold text-ink">允许开启摄像头</h3><p className="mt-1 text-xs leading-5 text-ink-dim">关闭后立即停止所有参会者的摄像头发布，新会议默认禁止</p></div><button type="button" role="switch" aria-label="允许开启摄像头" aria-checked={cameraAllowed} disabled={busy} className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${cameraAllowed ? 'bg-confirm' : 'bg-line'}`} onClick={() => void changeCameraPermission(!cameraAllowed)}><span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${cameraAllowed ? 'translate-x-6' : 'translate-x-1'}`} /></button></section> : null}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(300px,.8fr)]">
         <section aria-labelledby="camera-settings">
           <div className="flex items-center justify-between gap-3">
@@ -129,8 +142,9 @@ export function MediaSettingsDialog({ open, onClose }: { open: boolean; onClose:
               setCameraId(deviceId);
               if (isCameraEnabled) void run(async () => { await room.switchActiveDevice('videoinput', deviceId, true); });
             }}>{cameras.devices.length ? deviceOptions(cameras.devices, '摄像头') : <option value="default">默认摄像头</option>}</select></Field>
-            <Button variant={isCameraEnabled ? 'subtle' : 'confirm'} size="md" busy={busy} disabled={Boolean(mediaAccessIssue)} icon={isCameraEnabled ? <CameraOff aria-hidden="true" className="h-4 w-4" /> : <Camera aria-hidden="true" className="h-4 w-4" />} onClick={() => void toggleCamera()}>{isCameraEnabled ? '关闭摄像头' : '开启摄像头'}</Button>
+            <Button variant={isCameraEnabled ? 'subtle' : 'confirm'} size="md" busy={busy} disabled={!cameraAllowed || Boolean(mediaAccessIssue)} icon={isCameraEnabled ? <CameraOff aria-hidden="true" className="h-4 w-4" /> : <Camera aria-hidden="true" className="h-4 w-4" />} onClick={() => void toggleCamera()}>{isCameraEnabled ? '关闭摄像头' : '开启摄像头'}</Button>
           </div>
+          {!cameraAllowed ? <p className="mt-2 text-xs leading-5 text-warn-ink">主持人已禁止此会议开启摄像头</p> : null}
         </section>
 
         <div className="flex flex-col gap-6">

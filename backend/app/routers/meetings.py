@@ -104,6 +104,7 @@ def meeting_out(meeting: Meeting, db: Session | None = None, detail_access: bool
         password_required=bool(meeting.password_hash),
         recording_active=recording_active,
         screen_share_enabled=meeting.screen_share_enabled,
+        camera_enabled=meeting.camera_enabled,
         annotation_enabled=meeting.annotation_enabled,
         recording_enabled=meeting.recording_enabled,
         max_participants=meeting.max_participants,
@@ -319,6 +320,7 @@ async def create_meeting(
             room_name=f"t_{tenant.slug}_{code}",
             status="scheduled",
             screen_share_enabled=payload.screen_share_enabled,
+            camera_enabled=payload.camera_enabled,
             recording_enabled=payload.recording_enabled,
             max_participants=payload.max_participants,
             scheduled_start_at=occurrence_start,
@@ -459,7 +461,7 @@ async def join_meeting(
     if is_host:
         if previous_identity and previous_identity != identity and any(participant.identity == previous_identity for participant in participants):
             try:
-                await lk.set_participant_role(meeting.room_name, previous_identity, "participant", meeting.tenant_id, meeting.meeting_code, meeting.screen_share_enabled)
+                await lk.set_participant_role(meeting.room_name, previous_identity, "participant", meeting.tenant_id, meeting.meeting_code, meeting.screen_share_enabled, meeting.camera_enabled)
             except Exception as exc:
                 raise AppError("media_unavailable", "暂时无法更新原主持人权限，请重试", 503) from exc
         db.query(ParticipantSession).filter(ParticipantSession.meeting_id == meeting.id, ParticipantSession.identity == previous_identity).update({"role": "participant"})
@@ -474,6 +476,7 @@ async def join_meeting(
         tenant_id=tenant.id,
         meeting_code=meeting.meeting_code,
         screen_share_enabled=meeting.screen_share_enabled,
+        camera_enabled=meeting.camera_enabled,
         activity_identity=activity_identity,
         avatar_url=user_avatar_url(join_user) if join_user else "",
     )
@@ -597,17 +600,25 @@ async def update_meeting(
         meeting.host_name = host_user.display_name
     if payload.max_participants is not None:
         meeting.max_participants = payload.max_participants
+    permissions_changed = (
+        (payload.screen_share_enabled is not None and payload.screen_share_enabled != meeting.screen_share_enabled)
+        or (payload.camera_enabled is not None and payload.camera_enabled != meeting.camera_enabled)
+    )
+    if permissions_changed:
+        next_screen_share = payload.screen_share_enabled if payload.screen_share_enabled is not None else meeting.screen_share_enabled
+        next_camera = payload.camera_enabled if payload.camera_enabled is not None else meeting.camera_enabled
+        try:
+            participants = await lk.list_participants(meeting.room_name)
+            for participant in participants:
+                if participant.identity.startswith("u_"):
+                    role = participant.attributes.get("role", "participant") if participant.attributes else "participant"
+                    await lk.set_participant_role(meeting.room_name, participant.identity, role, meeting.tenant_id, meeting.meeting_code, next_screen_share, next_camera)
+        except Exception as exc:
+            raise AppError("media_unavailable", "暂时无法更新媒体权限", 503) from exc
     if payload.screen_share_enabled is not None:
-        if payload.screen_share_enabled != meeting.screen_share_enabled:
-            try:
-                participants = await lk.list_participants(meeting.room_name)
-                for participant in participants:
-                    if participant.identity.startswith("u_"):
-                        role = participant.attributes.get("role", "participant") if participant.attributes else "participant"
-                        await lk.set_participant_role(meeting.room_name, participant.identity, role, meeting.tenant_id, meeting.meeting_code, payload.screen_share_enabled)
-            except Exception as exc:
-                raise AppError("media_unavailable", "暂时无法更新屏幕共享权限", 503) from exc
         meeting.screen_share_enabled = payload.screen_share_enabled
+    if payload.camera_enabled is not None:
+        meeting.camera_enabled = payload.camera_enabled
     if payload.recording_enabled is not None:
         meeting.recording_enabled = payload.recording_enabled
     if payload.description is not None:
@@ -631,6 +642,10 @@ async def update_meeting(
         _schedule_reminders(db, meeting, invitations, meeting.owner_id)
     db.commit()
     db.refresh(meeting)
+    try:
+        await lk.notify_meeting_settings_changed(meeting.room_name)
+    except Exception:
+        logger.warning("会议设置变更通知发送失败: %s", meeting.room_name)
     return meeting_out(meeting, db)
 
 
@@ -642,9 +657,9 @@ async def transfer_host(identity: str, meeting: Meeting = Depends(meeting_admin)
         if target is None:
             raise AppError("participant_not_found", "该成员已离开会议", 404)
         previous_identity = meeting.host_identity
-        await lk.set_participant_role(meeting.room_name, identity, "host", meeting.tenant_id, meeting.meeting_code, meeting.screen_share_enabled)
+        await lk.set_participant_role(meeting.room_name, identity, "host", meeting.tenant_id, meeting.meeting_code, meeting.screen_share_enabled, meeting.camera_enabled)
         if previous_identity and previous_identity != identity:
-            await lk.set_participant_role(meeting.room_name, previous_identity, "participant", meeting.tenant_id, meeting.meeting_code, meeting.screen_share_enabled)
+            await lk.set_participant_role(meeting.room_name, previous_identity, "participant", meeting.tenant_id, meeting.meeting_code, meeting.screen_share_enabled, meeting.camera_enabled)
     except AppError:
         raise
     except Exception as exc:
@@ -746,7 +761,7 @@ async def accept_participant_microphone(
         raise AppError("media_permission_denied", "开麦邀请与参会身份不匹配", 403)
 
     try:
-        await lk.allow_participant_microphone(meeting.room_name, identity, meeting.screen_share_enabled)
+        await lk.allow_participant_microphone(meeting.room_name, identity, meeting.screen_share_enabled, meeting.camera_enabled)
     except Exception as exc:
         raise AppError("media_unavailable", "暂时无法授予麦克风权限，请稍后重试", 503) from exc
     return MediaPermissionOut(allowed=True)

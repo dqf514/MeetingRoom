@@ -26,6 +26,7 @@ class MeetingOut(BaseModel):
     password_required: bool
     recording_active: bool
     screen_share_enabled: bool
+    camera_enabled: bool
     annotation_enabled: bool
     recording_enabled: bool
     max_participants: int
@@ -63,6 +64,7 @@ class MeetingCreate(BaseModel):
     recording_enabled: bool = True
     password_required: bool = True
     screen_share_enabled: bool = True
+    camera_enabled: bool = False
     participant_user_ids: list[str] = Field(default_factory=list, max_length=500)
     external_emails: list[str] = Field(default_factory=list, max_length=100)
     scheduled_start_at: datetime | None = None
@@ -89,6 +91,7 @@ class MeetingPatch(BaseModel):
     host_user_id: str | None = None
     max_participants: int | None = Field(default=None, ge=2, le=500)
     screen_share_enabled: bool | None = None
+    camera_enabled: bool | None = None
     recording_enabled: bool | None = None
     description: str | None = Field(default=None, max_length=2000)
     scheduled_start_at: datetime | None = None

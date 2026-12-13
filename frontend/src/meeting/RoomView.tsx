@@ -28,7 +28,7 @@ import {
   useRoomContext,
   useTracks,
 } from '@livekit/components-react';
-import { ConnectionQuality, Track, VideoQuality, type Participant as LiveKitParticipant } from 'livekit-client';
+import { ConnectionQuality, RoomEvent, Track, VideoQuality, type Participant as LiveKitParticipant } from 'livekit-client';
 import { endMeeting, getMeeting, patchMeeting } from '../api/endpoints';
 import { apiRequest } from '../api/client';
 import type { JoinResponse, Meeting } from '../api/types';
@@ -233,6 +233,19 @@ function RecordingNotice({ active }: { active: boolean }) {
       <button type="button" aria-label="关闭录制通知" className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-dim hover:bg-panel-2 hover:text-ink" onClick={() => setMessage('')}><X aria-hidden="true" className="h-4 w-4" /></button>
     </div>
   );
+}
+
+function MeetingSettingsSync({ code, onMeetingChange }: { code: string; onMeetingChange: (meeting: Meeting) => void }) {
+  const room = useRoomContext();
+  useEffect(() => {
+    const receive = (_payload: Uint8Array, _participant: unknown, _kind: unknown, topic: string | undefined) => {
+      if (topic !== 'meeting-settings') return;
+      void getMeeting(code).then(onMeetingChange).catch(() => undefined);
+    };
+    room.on(RoomEvent.DataReceived, receive);
+    return () => { room.off(RoomEvent.DataReceived, receive); };
+  }, [room, code, onMeetingChange]);
+  return null;
 }
 
 function Stage({ code, join, meeting, hostToken, onMeetingChange, layout, onSessionEnd }: { code: string; join: JoinResponse; meeting: Meeting; hostToken: string; onMeetingChange: (meeting: Meeting) => void; layout: ViewLayout; onSessionEnd: (snapshot: string) => void }) {
@@ -462,12 +475,26 @@ function ControlBar({
   }, [localParticipant, isMicrophoneEnabled]);
 
   const toggleCam = useCallback(async () => {
+    if (!meeting?.camera_enabled) {
+      setError('主持人已禁止此会议开启摄像头');
+      return;
+    }
     try {
       await localParticipant?.setCameraEnabled(!isCameraEnabled);
     } catch (err) {
       setError(describeError(err));
     }
-  }, [localParticipant, isCameraEnabled]);
+  }, [localParticipant, isCameraEnabled, meeting?.camera_enabled]);
+
+  useEffect(() => {
+    if (meeting?.camera_enabled || !isCameraEnabled) return;
+    void localParticipant?.setCameraEnabled(false).catch((requestError) => setError(describeError(requestError)));
+  }, [meeting?.camera_enabled, isCameraEnabled, localParticipant]);
+
+  useEffect(() => {
+    if (meeting?.screen_share_enabled || isHost || !isScreenShareEnabled) return;
+    void localParticipant?.setScreenShareEnabled(false).catch((requestError) => setError(describeError(requestError)));
+  }, [meeting?.screen_share_enabled, isHost, isScreenShareEnabled, localParticipant]);
 
   const toggleScreen = useCallback(async () => {
     try {
@@ -590,9 +617,9 @@ function ControlBar({
             danger={!isCameraEnabled}
             pressed={isCameraEnabled}
             onClick={() => void toggleCam()}
-            disabled={Boolean(mediaAccessIssue)}
+            disabled={Boolean(mediaAccessIssue) || !meeting?.camera_enabled}
             ariaLabel={isCameraEnabled ? '关闭摄像头' : '开启摄像头'}
-            title={mediaAccessIssue || (isCameraEnabled ? '点击关闭摄像头' : '点击开启摄像头')}
+            title={mediaAccessIssue || (!meeting?.camera_enabled ? '主持人已禁止此会议开启摄像头' : isCameraEnabled ? '点击关闭摄像头' : '点击开启摄像头')}
           /><DeviceDropdown kind="videoinput" disabled={Boolean(mediaAccessIssue)} onError={setError} /></div>
           <div className="flex shrink-0 items-start"><MeetingControlButton
             label={isScreenShareEnabled ? '停止共享' : '共享屏幕'}
@@ -650,7 +677,7 @@ function ControlBar({
           </div>
         </div>
       </div>
-      <MediaSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      {meeting ? <MediaSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} code={code} meeting={meeting} hostToken={hostToken} isHost={isHost} onMeetingChange={onMeetingChange} /> : null}
 
       <Modal
         open={confirmTransfer}
@@ -838,7 +865,7 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
       serverUrl={join.ws_url}
       connect
       audio={!mediaAccessIssue && join.participant.role === 'host' && initialAudio}
-      video={!mediaAccessIssue && join.participant.role === 'host' && initialVideo}
+      video={!mediaAccessIssue && join.meeting.camera_enabled && join.participant.role === 'host' && initialVideo}
       options={roomOptions}
       connectOptions={MEETING_CONNECT_OPTIONS}
       onDisconnected={() => void handleDisconnected()}
@@ -863,6 +890,7 @@ export function RoomView({ code, join, meeting, onMeetingChange, onLeave, onEnde
         </div>
       </header>
       <RecordingNotice active={Boolean(meeting?.recording_active)} />
+      <MeetingSettingsSync code={code} onMeetingChange={onMeetingChange} />
       <CollaborationPrompts code={code} join={join} poll={collaborationState.active_poll} checkin={collaborationState.active_checkin} suppressed={showCollaboration} />
       <AnnotationSessionPrompt code={code} join={join} snapshot={annotationSnapshot} onClose={() => setAnnotationSnapshot(null)} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{unreadAnnouncement}</span>

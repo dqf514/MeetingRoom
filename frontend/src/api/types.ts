@@ -29,6 +29,7 @@ export type Meeting = {
   password_required: boolean;
   recording_active: boolean;
   screen_share_enabled: boolean;
+  camera_enabled: boolean;
   annotation_enabled: boolean;
   recording_enabled: boolean;
   max_participants: number;

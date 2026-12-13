@@ -151,7 +151,7 @@ export function endMeeting(code: string, hostToken: string, accessCode = ''): Pr
 export function patchMeeting(
   code: string,
   hostToken: string,
-  payload: { locked?: boolean; title?: string; description?: string; host_user_id?: string; max_participants?: number; screen_share_enabled?: boolean; recording_enabled?: boolean; scheduled_start_at?: string; scheduled_end_at?: string; reminder_minutes?: number[]; email_reminder?: boolean; desktop_reminder?: boolean },
+  payload: { locked?: boolean; title?: string; description?: string; host_user_id?: string; max_participants?: number; screen_share_enabled?: boolean; camera_enabled?: boolean; recording_enabled?: boolean; scheduled_start_at?: string; scheduled_end_at?: string; reminder_minutes?: number[]; email_reminder?: boolean; desktop_reminder?: boolean },
   accessCode = '',
 ): Promise<Meeting> {
   return apiRequest<Meeting>(`/meetings/${encodeURIComponent(code)}`, {

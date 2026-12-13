@@ -42,13 +42,16 @@ def client(monkeypatch):
     async def fake_notify_annotations(_room_name):
         return None
 
+    async def fake_notify_settings(_room_name):
+        return None
+
     async def fake_end_room(_room_name):
         return None
 
-    async def fake_allow_microphone(_room_name, _identity, _screen_share_enabled):
+    async def fake_allow_microphone(_room_name, _identity, _screen_share_enabled, _camera_enabled):
         return None
 
-    async def fake_set_role(_room_name, _identity, _role, _tenant_id, _meeting_code, _screen_share_enabled):
+    async def fake_set_role(_room_name, _identity, _role, _tenant_id, _meeting_code, _screen_share_enabled, _camera_enabled):
         return None
 
     async def fake_list_egress(**_kwargs):
@@ -68,6 +71,7 @@ def client(monkeypatch):
     monkeypatch.setattr(lk, "list_participants", fake_list_participants)
     monkeypatch.setattr(lk, "notify_collaboration_changed", fake_notify_collaboration)
     monkeypatch.setattr(lk, "notify_annotations_changed", fake_notify_annotations)
+    monkeypatch.setattr(lk, "notify_meeting_settings_changed", fake_notify_settings)
     monkeypatch.setattr(lk, "end_room", fake_end_room)
     monkeypatch.setattr(lk, "allow_participant_microphone", fake_allow_microphone)
     monkeypatch.setattr(lk, "set_participant_role", fake_set_role)

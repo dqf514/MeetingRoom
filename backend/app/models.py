@@ -125,6 +125,7 @@ class Meeting(Base):
     status: Mapped[str] = mapped_column(String(16), default="scheduled", index=True)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
     screen_share_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    camera_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     annotation_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     annotation_owner_identity: Mapped[str | None] = mapped_column(String(128), nullable=True)
     recording_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
