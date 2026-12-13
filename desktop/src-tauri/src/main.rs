@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
@@ -60,16 +60,6 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![check_desktop_update, install_desktop_update, restart_desktop_app, desktop_version, show_meeting_notification])
-        .setup(|app| {
-            let main_window = app.get_webview_window("main").ok_or("主窗口不存在")?;
-            let handle = app.handle().clone();
-            main_window.on_window_event(move |event| {
-                if matches!(event, WindowEvent::CloseRequested { .. }) {
-                    handle.exit(0);
-                }
-            });
-            Ok(())
-        })
         .run(tauri::generate_context!())
         .expect("MeetingRoom 桌面客户端启动失败");
 }
