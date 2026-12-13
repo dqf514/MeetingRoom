@@ -5,6 +5,7 @@ const version = config.version;
 const installerName = `MeetingRoom_${version}_x64-setup.exe`;
 const source = `src-tauri/target/release/bundle/nsis/${installerName}`;
 const signaturePath = `${source}.sig`;
+const downloadBaseUrl = (process.env.DESKTOP_DOWNLOAD_BASE_URL || 'https://vc.hmvic.cn/downloads').replace(/\/+$/, '');
 if (!existsSync(source)) throw new Error(`Installer not found: ${source}`);
 if (!existsSync(signaturePath)) throw new Error(`Updater signature not found: ${signaturePath}. Set TAURI_SIGNING_PRIVATE_KEY before packaging.`);
 
@@ -23,7 +24,7 @@ const manifest = {
   platforms: {
     'windows-x86_64': {
       signature: readFileSync(signaturePath, 'utf8').trim(),
-      url: `https://github.com/dqf514/MeetingRoom/releases/download/v${version}/${installerName}`,
+      url: `${downloadBaseUrl}/MeetingRoom-Windows.exe`,
     },
   },
 };

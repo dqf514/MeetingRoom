@@ -45,6 +45,33 @@ jobs:
           WINDOWS_CODESIGN_REQUIRED: "true"
         run: npm run package:windows
 
+      - name: Publish downloads to production
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_DOWNLOADS_PATH: ${{ vars.DEPLOY_DOWNLOADS_PATH }}
+          DEPLOY_HOST_KEY: ${{ vars.DEPLOY_HOST_KEY }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          : "${DEPLOY_HOST:?Set the DEPLOY_HOST repository variable}"
+          : "${DEPLOY_USER:?Set the DEPLOY_USER repository variable}"
+          : "${DEPLOY_DOWNLOADS_PATH:?Set the DEPLOY_DOWNLOADS_PATH repository variable}"
+          : "${DEPLOY_HOST_KEY:?Set the DEPLOY_HOST_KEY repository variable}"
+          : "${DEPLOY_SSH_KEY:?Set the DEPLOY_SSH_KEY repository secret}"
+          ssh_directory="$RUNNER_TEMP/meetingroom-deploy-ssh"
+          mkdir -p "$ssh_directory"
+          chmod 700 "$ssh_directory"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_directory/id_ed25519"
+          printf '%s\n' "$DEPLOY_HOST_KEY" > "$ssh_directory/known_hosts"
+          chmod 600 "$ssh_directory/id_ed25519" "$ssh_directory/known_hosts"
+          ssh_options=(-i "$ssh_directory/id_ed25519" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_directory/known_hosts")
+          remote="$DEPLOY_USER@$DEPLOY_HOST"
+          ssh "${ssh_options[@]}" "$remote" "mkdir -p '$DEPLOY_DOWNLOADS_PATH'"
+          scp "${ssh_options[@]}" desktop/release/MeetingRoom-Windows.exe "$remote:$DEPLOY_DOWNLOADS_PATH/.MeetingRoom-Windows.exe.new"
+          scp "${ssh_options[@]}" desktop/release/latest.json "$remote:$DEPLOY_DOWNLOADS_PATH/.latest.json.new"
+          ssh "${ssh_options[@]}" "$remote" "chmod 644 '$DEPLOY_DOWNLOADS_PATH/.MeetingRoom-Windows.exe.new' '$DEPLOY_DOWNLOADS_PATH/.latest.json.new' && mv '$DEPLOY_DOWNLOADS_PATH/.MeetingRoom-Windows.exe.new' '$DEPLOY_DOWNLOADS_PATH/MeetingRoom-Windows.exe' && mv '$DEPLOY_DOWNLOADS_PATH/.latest.json.new' '$DEPLOY_DOWNLOADS_PATH/latest.json'"
+
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
