@@ -27,6 +27,10 @@ export function getMeetingWebOrigin(): string {
   return getDesktopServerOrigin() || window.location.origin;
 }
 
+export async function getDesktopVersion(): Promise<string> {
+  return isDesktop() ? invoke<string>('desktop_version') : '';
+}
+
 export async function showMeetingNotification(title: string, body: string): Promise<void> {
   if (isDesktop()) {
     await invoke('show_meeting_notification', { title, body });

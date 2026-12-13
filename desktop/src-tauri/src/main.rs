@@ -40,6 +40,11 @@ async fn install_desktop_update(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn desktop_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[tauri::command]
 fn restart_desktop_app(app: AppHandle) {
     app.restart();
 }
@@ -54,7 +59,7 @@ fn main() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![check_desktop_update, install_desktop_update, restart_desktop_app, show_meeting_notification])
+        .invoke_handler(tauri::generate_handler![check_desktop_update, install_desktop_update, restart_desktop_app, desktop_version, show_meeting_notification])
         .setup(|app| {
             let main_window = app.get_webview_window("main").ok_or("主窗口不存在")?;
             let handle = app.handle().clone();
