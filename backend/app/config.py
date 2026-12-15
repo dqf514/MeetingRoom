@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://tauri.localhost,https://tauri.localhost,tauri://localhost"
     trusted_proxies: str = "127.0.0.1,::1"
 
+    # bizSys SSO (relying party): identity source base url + service API key.
+    # Keep both out of the settings UI / DB — env only, restart to apply.
+    bizsys_base_url: str = ""
+    bizsys_api_key: str = ""
+    sso_auto_provision: bool = True
+    sso_default_role: str = "operator"
+
     livekit_url: str = "http://127.0.0.1:7880"
     livekit_public_url: str = "ws://127.0.0.1:7880"
     livekit_api_key: str = ""

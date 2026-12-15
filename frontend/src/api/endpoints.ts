@@ -52,6 +52,10 @@ export function loginWithEmail(email: string, code: string): Promise<LoginRespon
   return apiRequest<LoginResponse>('/auth/email/login', { method: 'POST', body: { email, code, remember_me: isDesktop() } });
 }
 
+export function ssoExchange(ticket: string): Promise<LoginResponse> {
+  return apiRequest<LoginResponse>('/auth/sso/exchange', { method: 'POST', body: { ticket } });
+}
+
 export function getCurrentUser(token: string): Promise<User> {
   return apiRequest<User>('/auth/me', { accessCode: token });
 }

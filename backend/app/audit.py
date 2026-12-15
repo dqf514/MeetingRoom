@@ -42,7 +42,7 @@ async def audit_requests(request: Request, call_next):
     path = request.url.path
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"} or not path.startswith("/api/"):
         return response
-    if path in {"/api/v1/auth/login", "/api/v1/auth/email/login"}:
+    if path in {"/api/v1/auth/login", "/api/v1/auth/email/login", "/api/v1/auth/sso/exchange"}:
         return response
     try:
         with SessionLocal() as db:

@@ -24,6 +24,7 @@ const MeetingHistoryPage = lazy(() => import('./pages/MeetingHistoryPage'));
 const MinutesPage = lazy(() => import('./pages/MinutesPage'));
 const RecordingDetailPage = lazy(() => import('./pages/RecordingDetailPage'));
 const RecordingsPage = lazy(() => import('./pages/RecordingsPage'));
+const SsoEnterPage = lazy(() => import('./pages/SsoEnterPage'));
 
 function RouteFocus() {
   const { pathname, hash } = useLocation();
@@ -55,6 +56,7 @@ function Main() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/sso/enter" element={<SsoEnterPage />} />
           <Route path="/join" element={<JoinPage />} />
           <Route element={<RequireAuth><ConsoleLayout /></RequireAuth>}>
             <Route path="/console" element={<DashboardPage />} />

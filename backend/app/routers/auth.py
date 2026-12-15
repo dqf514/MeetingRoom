@@ -104,6 +104,37 @@ def ensure_email_domain_allowed(db: Session, email: str) -> None:
         raise AppError("email_domain_not_allowed", "该邮箱后缀不在允许登录范围内", 403)
 
 
+def provision_user(db: Session, email: str, display_name: str, role: str = "operator", *, username_source: str = "") -> User:
+    """Create a local account with a random, unusable password.
+
+    Shared by email-code login and SSO auto-provisioning. The username is
+    derived from the email prefix (or ``username_source`` when the email is
+    absent) with illegal characters stripped and a numeric suffix on
+    collision. The caller is responsible for committing the session.
+    """
+    tenant = default_tenant(db)
+    source = username_source or (email.split("@", 1)[0] if email else "")
+    base = re.sub(r"[^a-z0-9_.-]", "", source.lower())[:24] or "user"
+    username = base
+    suffix = 1
+    while db.query(User).filter(User.tenant_id == tenant.id, User.username == username).first() is not None:
+        suffix += 1
+        username = f"{base}{suffix}"
+    user = User(
+        tenant_id=tenant.id,
+        username=username,
+        display_name=display_name,
+        email=email,
+        password_hash=hash_secret(secrets.token_urlsafe(32)),
+        role=role,
+        active=True,
+        must_change_password=False,
+    )
+    db.add(user)
+    db.flush()
+    return user
+
+
 @router.post("/email/code", response_model=EmailCodeOut)
 async def request_email_code(payload: EmailCodeRequest, request: Request, db: Session = Depends(get_db)):
     email = normalize_login_email(payload.email)
@@ -143,23 +174,7 @@ async def email_login(payload: EmailLoginRequest, request: Request, db: Session 
     if user is not None and not user.active:
         raise AppError("account_disabled", "账号已停用，请联系管理员", 403)
     if user is None:
-        base = re.sub(r"[^a-z0-9_.-]", "", email.split("@", 1)[0])[:24] or "user"
-        username = base
-        suffix = 1
-        while db.query(User).filter(User.tenant_id == tenant.id, User.username == username).first() is not None:
-            suffix += 1
-            username = f"{base}{suffix}"
-        user = User(
-            tenant_id=tenant.id,
-            username=username,
-            display_name=email.split("@", 1)[0],
-            email=email,
-            password_hash=hash_secret(secrets.token_urlsafe(32)),
-            role="operator",
-            active=True,
-            must_change_password=False,
-        )
-        db.add(user)
+        user = provision_user(db, email, email.split("@", 1)[0])
     db.commit()
     return create_login_response(db, user, request, "auth.email_login", payload.remember_me)
 

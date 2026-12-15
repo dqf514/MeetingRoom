@@ -17,7 +17,7 @@ from .errors import AppError, register_error_handlers
 from .events import delivery_worker
 from .maintenance import empty_meeting_cleanup_worker, recording_cleanup_worker
 from .reminder_service import reminder_worker
-from .routers import admin, ai, audit as audit_router, auth, collaboration, health, meetings, recordings, reminders, settings as settings_router, users, webhooks
+from .routers import admin, ai, audit as audit_router, auth, collaboration, health, meetings, recordings, reminders, settings as settings_router, sso, users, webhooks
 
 logger = logging.getLogger("meetingroom")
 DIST_DIR = ROOT_DIR / "frontend" / "dist"
@@ -99,6 +99,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health.router, prefix=API_PREFIX)
     app.include_router(auth.router, prefix=API_PREFIX)
+    app.include_router(sso.router, prefix=API_PREFIX)
     app.include_router(users.router, prefix=API_PREFIX)
     app.include_router(meetings.router, prefix=API_PREFIX)
     app.include_router(reminders.router, prefix=API_PREFIX)
